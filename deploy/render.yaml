@@ -1,0 +1,17 @@
+# Render blueprint. Check Render's current docs for field names before relying on this file.
+services:
+  - type: web
+    name: trustchain-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && pip install -e .
+    startCommand: uvicorn trustchain.api.app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DB_PATH
+        value: /tmp/trustchain.db
+      - key: SIGNING_KEY_PATH
+        value: /tmp/ed25519.key
+      - key: CHECKPOINT_DIR
+        value: /tmp/checkpoints

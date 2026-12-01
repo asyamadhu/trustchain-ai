@@ -1,0 +1,168 @@
+"""The assembled system: engine + audit chain + ledger + probes + learning."""
+from __future__ import annotations
+
+import copy
+from typing import Callable, Optional
+
+import numpy as np
+
+from trustchain.audit.checkpoints import Signer, make_checkpoint, save_checkpoint, verify_against_chain, load_checkpoints
+from trustchain.audit.hash_chain import HashChain
+from trustchain.core.config import Settings, load_default, load_policy, load_sources
+from trustchain.core.db import Database
+from trustchain.core.registry import Registry
+from trustchain.core.schemas import Case, Evidence, Policy, SourceSpec
+from trustchain.engine.decide import decide
+from trustchain.learning.calibration import calibration_report
+from trustchain.learning.snapshots import SnapshotStore
+from trustchain.learning.source_health import learn
+from trustchain.learning.update_gate import evaluate_gate
+from trustchain.ledger.audit_sampling import audit_decision
+from trustchain.ledger.label_validation import LabelValidator
+from trustchain.ledger.outcomes import OutcomeLedger
+from trustchain.probes.breaker import Breaker
+from trustchain.probes.health import ProbeHealth
+from trustchain.probes.scheduler import ProbeScheduler
+
+SAMPLES = 300
+
+
+class System:
+    def __init__(self, settings: Optional[Settings] = None, cfg: Optional[dict] = None,
+                 specs: Optional[list[SourceSpec]] = None, policy: Optional[Policy] = None,
+                 db_path: Optional[str] = None, key_path: Optional[str] = None,
+                 checkpoint_dir: Optional[str] = None, samples: int = SAMPLES):
+        self.settings = settings or Settings()
+        self.cfg = copy.deepcopy(cfg or load_default())
+        self.specs = specs or load_sources()
+        self.policy = policy or load_policy()
+        self.samples = samples
+        self.db = Database(db_path or ":memory:")
+        self.chain = HashChain(self.db)
+        self.registry = Registry(self.specs)
+        self.base_registry = Registry(self.specs)
+        self.ledger = OutcomeLedger(self.db, self.cfg)
+        self.validator = LabelValidator(self.db, self.ledger, self.cfg)
+        self.snapshots = SnapshotStore(self.db)
+        self.health = ProbeHealth(self.registry)
+        self.breaker = Breaker(self.registry, self.health, self.cfg["breaker"])
+        self.scheduler = ProbeScheduler(self.cfg["probe"]["interval_s"], self.cfg["probe"]["per_source_per_round"])
+        self.signer = Signer.load_or_create(key_path or self.settings.signing_key_path) if key_path else None
+        self.checkpoint_dir = checkpoint_dir or self.settings.checkpoint_dir
+        self.unavailable: set[str] = set()
+        self.calibration: dict = {"ece": None, "n": 0, "note": "no matured labels yet"}
+        self._events_seen = 0
+        self.packages: dict[str, dict] = {}
+        self.audits: dict[str, dict] = {}
+        self.listeners: list[Callable[[dict], None]] = []
+        active = self.snapshots.active_version()
+        if active is None:
+            self.snapshots.save(self.registry.snapshot_params(), 0.0, "initial priors")
+        else:
+            self.registry.load_params(self.snapshots.get(active))   # resume from the last accepted parameters
+
+    def get_package(self, package_id: str) -> Optional[dict]:
+        if package_id in self.packages:
+            return self.packages[package_id]
+        for r in self.db.query("SELECT payload FROM chain WHERE kind='decision' AND payload LIKE ?",
+                               (f'%"package_id":"{package_id}"%',)):
+            import json
+            pkg = json.loads(r["payload"])["package"]
+            if pkg["package_id"] == package_id:
+                return pkg
+        return None
+
+    # ---------------- decisions ----------------
+    def emit(self, event: dict) -> None:
+        for fn in self.listeners:
+            try:
+                fn(event)
+            except Exception:  # a broken listener must never break decisions
+                pass
+
+    def decide_case(self, case: Case, evidence: list[Evidence], now: float, stream: str = "slow") -> dict:
+        pkg = decide(case, evidence, self.registry, self.policy, now, unavailable=self.unavailable,
+                     calibration=self.calibration, samples=self.samples,
+                     tolerance_s=self.cfg.get("tolerance_s", 1.0))
+        audited, prop = audit_decision(case.case_id, pkg["action"], pkg["p"], self.cfg["audit"], self.settings.seed)
+        audit = {"audited": audited, "observation_propensity": prop}
+        fired = {r["source_id"]: r["fired"] for r in pkg["evidence"]
+                 if r["state"] in ("used", "fetched_unused") and r["reason"] != "superseded"}
+        self.chain.append("decision", {"package": pkg, "audit": audit}, now)
+        self.ledger.record_decision(case.case_id, pkg["action"], pkg["p"], case.amount, now, stream, prop, audited,
+                                    {"prior": case.prior, "fired": fired})
+        self.packages[pkg["package_id"]] = pkg
+        self.audits[pkg["package_id"]] = audit
+        self.emit({"type": "decision", "case_id": case.case_id, "action": pkg["action"], "p": pkg["p"], "t": now})
+        return pkg
+
+    # ---------------- labels ----------------
+    def submit_label(self, case_id: str, label: int, reviewer: str, ts: float) -> tuple[str, str]:
+        status, reason = self.validator.submit(case_id, label, reviewer, ts)
+        if status == "accepted":
+            self.chain.append("outcome", {"case_id": case_id, "label": label, "reviewer": reviewer}, ts)
+        return status, reason
+
+    def refresh_calibration(self) -> dict:
+        rep = calibration_report(self.ledger.matured())
+        self.calibration = {"ece": rep["ece"], "n": rep["n"], "brier": rep["brier"]}
+        return self.calibration
+
+    # ---------------- probes and breaker ----------------
+    def run_probes(self, probe_fn: Callable[[str, int, float], Optional[bool]], now: float,
+                   rng: np.random.Generator) -> list[dict]:
+        if not self.scheduler.due(now):
+            return []
+        before = len(self.breaker.events)
+        for sid, truth in self.scheduler.plan(self.registry.ids(), now, rng):
+            fired = probe_fn(sid, truth, now)
+            if fired is None:
+                continue
+            self.health.record(sid, truth, fired)
+            self.db.execute("INSERT INTO probes(source_id, ts, truth, fired) VALUES (?,?,?,?)",
+                            (sid, now, truth, int(fired)))
+        self.breaker.evaluate_all(now)
+        new = self.breaker.events[before:]
+        for e in new:
+            self.chain.append("breaker", e, now)
+            self.emit({"type": "breaker", **e})
+        return new
+
+    # ---------------- learning ----------------
+    def learn_and_gate(self, now: float, holdout_frac: float = 0.3) -> dict:
+        rows = sorted(self.ledger.matured(), key=lambda r: r["observed_at"])
+        k = int(len(rows) * (1 - holdout_frac))
+        train, held = rows[:k], rows[k:]
+        candidate, stats = learn(self.base_registry, train)
+        gate = evaluate_gate(self.registry, candidate, held, self.policy, self.cfg)
+        result = {"accepted": gate.accepted, "reasons": gate.reasons, "metrics": gate.metrics, "learn": stats}
+        if gate.accepted:
+            self.registry.params = {k_: v.model_copy() for k_, v in candidate.items()}
+            v = self.snapshots.save(self.registry.snapshot_params(), now, "accepted update")
+            result["snapshot"] = v
+        self.chain.append("learning", result, now)
+        self.emit({"type": "learning", "accepted": gate.accepted, "reasons": gate.reasons})
+        return result
+
+    def rollback(self, version: Optional[int], now: float) -> int:
+        v = self.snapshots.rollback(version)
+        self.registry.load_params(self.snapshots.get(v))
+        self.chain.append("rollback", {"version": v}, now)
+        return v
+
+    # ---------------- integrity ----------------
+    def checkpoint(self, ts: Optional[float] = None) -> dict:
+        if self.signer is None:
+            raise RuntimeError("no signing key configured")
+        cp = make_checkpoint(self.chain, self.signer, ts)
+        save_checkpoint(cp, self.checkpoint_dir)
+        return cp
+
+    def integrity(self) -> dict:
+        v = self.chain.verify()
+        cps = []
+        for cp in load_checkpoints(self.checkpoint_dir):
+            ok, why = verify_against_chain(cp, self.chain)
+            cps.append({"seq": cp["seq"], "ok": ok, "detail": why})
+        return {"chain_ok": v.ok, "entries": v.entries, "message": v.message, "first_bad_seq": v.first_bad_seq,
+                "checkpoints": cps}

@@ -1,0 +1,11 @@
+name: centrepiece
+description: "Silent device_risk failure on top of a shared-upstream shift: the full detect-contain-attribute story."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 11
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+faults:
+  - {type: silent_wrong, target: device_risk, start: 345600, end: 691200, se: 0.10}
+  - {type: shared_upstream, target: ipdata, start: 432000, end: 604800, sp: 0.50}

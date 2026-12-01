@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrustChain AI</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="logo">TC</span> TrustChain AI <small>self-auditing decision engine</small></div>
+    <div class="controls">
+      <select id="scenario">
+        <option value="centrepiece">centrepiece</option>
+        <option value="silent_wrong">silent_wrong</option>
+        <option value="shared_upstream">shared_upstream</option>
+        <option value="stale_source">stale_source</option>
+        <option value="interacting_failure">interacting_failure</option>
+        <option value="feedback_burst">feedback_burst</option>
+        <option value="baseline_clean">baseline_clean</option>
+      </select>
+      <button id="load">Load simulated scenario</button>
+      <span id="status" class="muted"></span>
+    </div>
+  </header>
+  <nav id="tabs"></nav>
+  <main id="view"><p class="muted">Loading…</p></main>
+  <div id="toasts"></div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# Global parameters. All times are in (simulated) seconds.
+seed: 20261201
+prior_base_rate: 0.02
+merkle_batch_size: 50
+interval_samples: 2000
+tolerance_s: 1.0            # clock skew allowed before evidence counts as "from the future"
+probe:
+  interval_s: 300
+  per_source_per_round: 4
+breaker:
+  trip_posterior: 0.99      # trip if P(Se or Sp below contract floor) exceeds this ...
+  confirm_rounds: 3         # ... on this many consecutive probe rounds
+  restore_posterior: 0.05   # restore only if that probability falls below this
+  cooldown_s: 600
+  min_probes: 12
+  max_cooldown_s: 14400
+audit:
+  band_lo: 0.05             # audit-sample HOLD/ESCALATE decisions whose p is inside this band
+  band_hi: 0.60
+  rate: 0.10                # inside the band
+  floor_rate: 0.03          # outside the band: keeps every propensity positive so IPW stays valid
+labels:
+  fast_horizon_s: 3600          # e.g. customer dispute within an hour
+  slow_horizon_s: 2592000       # e.g. chargeback after ~30 days
+  burst_window_s: 600
+  burst_max_per_reviewer: 50
+gate:
+  max_logloss_regression: 0.002
+  max_cost_regression: 0.0
+  min_replay_cases: 30

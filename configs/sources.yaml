@@ -1,0 +1,9 @@
+# Source registry. se/sp are the prior means; strength is the pseudo-count behind each prior.
+# Sources sharing a lineage tag draw on the same upstream data and are counted once.
+sources:
+  - {id: device_risk,     provider: DeviceIntel,  lineage: deviceintel,  se: 0.70, sp: 0.90, strength: 60, floor_se: 0.50, floor_sp: 0.80, max_age_s: 3600,  cost: 0.05, threshold: 0.5}
+  - {id: velocity_graph,  provider: InternalGraph, lineage: graph,       se: 0.60, sp: 0.95, strength: 80, floor_se: 0.40, floor_sp: 0.90, max_age_s: 900,   cost: 0.02, threshold: 0.5}
+  - {id: geo_mismatch,    provider: GeoVendor,    lineage: ipdata,       se: 0.50, sp: 0.85, strength: 60, floor_se: 0.30, floor_sp: 0.75, max_age_s: 3600,  cost: 0.03, threshold: 0.5}
+  - {id: ip_reputation,   provider: IPVendor,     lineage: ipdata,       se: 0.55, sp: 0.88, strength: 60, floor_se: 0.35, floor_sp: 0.78, max_age_s: 3600,  cost: 0.03, threshold: 0.5}
+  - {id: bureau_flag,     provider: Bureau,       lineage: bureau,       se: 0.75, sp: 0.92, strength: 40, floor_se: 0.55, floor_sp: 0.82, max_age_s: 86400, cost: 0.50, threshold: 0.5}
+  - {id: consortium_alert, provider: Consortium,  lineage: consortium,    se: 0.85, sp: 0.97, strength: 40, floor_se: 0.65, floor_sp: 0.90, max_age_s: 1800,  cost: 1.00, threshold: 0.5}

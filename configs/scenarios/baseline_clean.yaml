@@ -1,0 +1,9 @@
+name: baseline_clean
+description: "No faults. Control run."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 7
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+faults: []

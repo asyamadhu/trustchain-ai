@@ -1,0 +1,8 @@
+# cost(action) = op + p * leak * amount + (1 - p) * friction * amount
+version: policy_v1
+default_method: C
+actions:
+  ALLOW:    {op: 0.0, leak: 1.00, friction: 0.00}
+  STEP_UP:  {op: 0.5, leak: 0.30, friction: 0.01}
+  HOLD:     {op: 2.0, leak: 0.05, friction: 0.05}
+  ESCALATE: {op: 8.0, leak: 0.00, friction: 0.08}

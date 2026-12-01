@@ -1,0 +1,11 @@
+# Runtime dependencies. Pin exact versions after the first install: pip freeze
+fastapi
+uvicorn[standard]
+pydantic>=2
+numpy
+pandas
+scipy
+scikit-learn
+lightgbm
+pyyaml
+cryptography

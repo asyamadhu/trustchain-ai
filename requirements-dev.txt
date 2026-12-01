@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest
+httpx
+ruff
+shap
+matplotlib
+# Optional stretch, only if LLM narration is built (disclose it):
+# google-generativeai
