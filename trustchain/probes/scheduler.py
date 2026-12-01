@@ -24,7 +24,7 @@ class ProbeScheduler:
             return []
         first_k = max(self.next_k, last_k - self.max_catchup + 1)
         self.next_k = last_k + 1
-        return [k * self.interval_s for k in range(first_k, last_k + 1)]
+        return [float(k * self.interval_s) for k in range(first_k, last_k + 1)]
 
     def plan(self, source_ids: list[str], rng: np.random.Generator) -> list[tuple[str, int]]:
         """Balanced probes: half known-fraud, half known-legit, so Se and Sp are both measured."""

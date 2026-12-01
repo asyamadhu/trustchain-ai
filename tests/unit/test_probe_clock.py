@@ -42,3 +42,11 @@ def test_probes_run_without_any_decisions():
     assert all(s.registry.trust[x] == TrustState.TRUSTED for x in s.registry.ids() if x != "device_risk")
     n = s.db.execute("SELECT COUNT(*) FROM probes").fetchone()[0]
     assert n == 41 * 4 * len(s.registry.ids())                  # rounds at 0,300,...,12000
+
+
+def test_chain_stays_valid_when_timestamps_are_integers():
+    s = System()                                   # interval_s is an int in the YAML
+    s.run_probes(lambda sid, truth, t: bool(truth) if sid != "device_risk" else False, 6000.0, np.random.default_rng(1))
+    s.chain.append("note", {"x": 1}, 5)            # an int timestamp must hash the same as it reads back
+    assert s.chain.verify().ok
+    assert any(e["kind"] == "breaker" for e in s.chain.entries())

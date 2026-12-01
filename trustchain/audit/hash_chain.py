@@ -33,6 +33,7 @@ class HashChain:
         return int(rows[0]["seq"]), rows[0]["entry_hash"]
 
     def append(self, kind: str, payload: dict, ts: float) -> dict:
+        ts = float(ts)      # the column is REAL: hash exactly what will be read back (351000 vs 351000.0)
         with self.db.lock:
             seq, prev = self.head()
             seq += 1
