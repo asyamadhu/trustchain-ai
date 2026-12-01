@@ -9,13 +9,13 @@ These are synthetic-world results and show the mechanism, not real-world perform
 |---|---|---|---|---|---|---|---|---|---|
 | baseline_clean | full | 0.764 | n/a | 0.957 | 0.007 | n/a | 0 | 1.00 | ok |
 | baseline_clean | no_probes | 0.764 | n/a | 0.957 | 0.007 | n/a | 0 | 1.00 | ok |
-| silent_wrong | full | 0.756 | 0.646 | 0.957 | 0.007 | 4.4 | 0 | 1.00 | ok |
+| silent_wrong | full | 0.794 | 0.646 | 0.957 | 0.007 | 1.4 | 0 | 1.00 | ok |
 | silent_wrong | no_probes | 0.759 | 0.654 | 0.957 | 0.007 | n/a | 0 | 1.00 | ok |
-| shared_upstream | full | 0.739 | 0.616 | 0.957 | 0.006 | 3.7 | 0 | 1.00 | ok |
+| shared_upstream | full | 0.737 | 0.616 | 0.957 | 0.006 | 1.2 | 0 | 1.00 | ok |
 | shared_upstream | no_probes | 0.824 | 0.913 | 0.957 | 0.010 | n/a | 0 | 1.00 | ok |
 | stale_source | full | 0.746 | 0.642 | 0.963 | 0.006 | n/a | 0 | 1.00 | ok |
 | stale_source | no_probes | 0.746 | 0.642 | 0.963 | 0.006 | n/a | 0 | 1.00 | ok |
-| centrepiece | full | 0.801 | 0.761 | 0.957 | 0.009 | 4.7 | 0 | 1.00 | ok |
+| centrepiece | full | 0.830 | 0.761 | 0.957 | 0.009 | 1.5 | 0 | 1.00 | ok |
 | centrepiece | no_probes | 0.819 | 0.800 | 0.957 | 0.010 | n/a | 0 | 1.00 | ok |
 
 ## Simple baselines (same world as `full`)
