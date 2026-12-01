@@ -14,7 +14,7 @@ def feed(h, se, sp, n=20):
 
 
 def test_full_cycle_with_hysteresis(registry):
-    h = ProbeHealth(registry)
+    h = ProbeHealth(registry, window=40)   # undated probes: count-based window
     b = Breaker(registry, h, CFG)
     feed(h, 0.7, 0.9, 40)
     assert b.evaluate(SID, 0.0) == TrustState.TRUSTED
@@ -41,7 +41,7 @@ def test_quarantined_evidence_is_ignored_by_engine(registry, policy):
 
 
 def test_confirmation_rounds_prevent_one_off_trips(registry):
-    h = ProbeHealth(registry)
+    h = ProbeHealth(registry, window=40)   # undated probes: count-based window
     b = Breaker(registry, h, dict(CFG, confirm_rounds=3))
     feed(h, 0.1, 0.9, 40)
     assert b.evaluate(SID, 1.0) == TrustState.TRUSTED

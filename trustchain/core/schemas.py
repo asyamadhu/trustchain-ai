@@ -86,6 +86,9 @@ class Policy(BaseModel):
     version: str
     default_method: str = "C"
     actions: dict[str, dict[str, float]]
+    # If the fused evidence strongly disagrees with itself, never act more leniently than min_action.
+    # threshold: conflict mass in [0, 1]; min_weight: total |log LR| that must be in play (ignores noise).
+    conflict_guard: Optional[dict] = None
 
     def snapshot(self) -> dict:
         return self.model_dump(mode="json")

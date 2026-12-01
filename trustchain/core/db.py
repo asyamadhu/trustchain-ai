@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -34,15 +35,43 @@ class Database:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.RLock()
+        self._depth = 0
         with self.lock:
+            if path != ":memory:":
+                # WAL + NORMAL: durable across crashes of the process, and far fewer slow disk syncs
+                self.conn.execute("PRAGMA journal_mode=WAL")
+                self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
     def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
         with self.lock:
             cur = self.conn.execute(sql, params)
-            self.conn.commit()
+            if self._depth == 0:
+                self.conn.commit()
             return cur
+
+    def executemany(self, sql: str, rows: list) -> None:
+        with self.lock:
+            self.conn.executemany(sql, rows)
+            if self._depth == 0:
+                self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """Group several writes into one commit (also makes them atomic)."""
+        with self.lock:
+            self._depth += 1
+            try:
+                yield self
+            except BaseException:
+                self._depth -= 1
+                if self._depth == 0:
+                    self.conn.rollback()
+                raise
+            self._depth -= 1
+            if self._depth == 0:
+                self.conn.commit()
 
     def query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:

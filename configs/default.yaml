@@ -7,6 +7,7 @@ tolerance_s: 1.0            # clock skew allowed before evidence counts as "from
 probe:
   interval_s: 300
   per_source_per_round: 4
+  half_life_s: 1800         # a probe's weight halves every 30 minutes
 breaker:
   trip_posterior: 0.99      # trip if P(Se or Sp below contract floor) exceeds this ...
   confirm_rounds: 3         # ... on this many consecutive probe rounds

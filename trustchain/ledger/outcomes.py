@@ -23,7 +23,7 @@ class OutcomeLedger:
         observable = propensity > 0 and (action in ("ALLOW", "STEP_UP") or audited)
         state = OutcomeState.PENDING if observable else OutcomeState.UNOBSERVABLE
         self.db.execute(
-            "INSERT OR REPLACE INTO outcomes(case_id, action, p, amount, decided_at, stream, state, label, "
+            "INSERT INTO outcomes(case_id, action, p, amount, decided_at, stream, state, label, "
             "propensity, audited, matures_at, signals) VALUES (?,?,?,?,?,?,?,NULL,?,?,?,?)",
             (case_id, action, p, amount, decided_at, stream, state.value, propensity, int(audited),
              decided_at + self.horizon(stream), json.dumps(signals or {}, sort_keys=True)))

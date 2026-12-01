@@ -7,7 +7,7 @@ from typing import Iterable, Optional
 from trustchain.audit.canonical import canonical_hash
 from trustchain.core.registry import Registry
 from trustchain.core.schemas import Case, Evidence, EvidenceState, Policy, TrustState
-from trustchain.engine.actions import choose_action
+from trustchain.engine.actions import apply_conflict_guard, choose_action
 from trustchain.engine.aggregation import (
     Item, clip, collapse_by_lineage, posterior, sampled_interval,
 )
@@ -88,7 +88,9 @@ def decide(case: Case, evidence: list[Evidence], registry: Registry, policy: Pol
     }
     selected = policy.default_method
     p = methods[selected]["p"]
-    action, costs = choose_action(p, case.amount, policy)
+    cost_action, costs = choose_action(p, case.amount, policy)
+    conflict = describe_conflict(kept)
+    action, guard = apply_conflict_guard(cost_action, conflict["mass"], conflict["weight"], policy)
 
     fetched = {r["source_id"] for r in records}
     unfetched = []
@@ -129,7 +131,8 @@ def decide(case: Case, evidence: list[Evidence], registry: Registry, policy: Pol
         "selected_method": selected,
         "p": p,
         "confidence": conf,
-        "conflict": describe_conflict(kept),
+        "conflict": conflict,
+        "guard": guard,
         "expected_costs": costs,
         "action": action.value,
         "hashes": {

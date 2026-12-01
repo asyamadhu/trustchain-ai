@@ -30,7 +30,7 @@ async function show(el, id) {
       h('dt', {}, 'Probability'), h('dd', {}, `${pct(c.probability, 2)}  (range ${pct(u.lo, 1)} to ${pct(u.hi, 1)})`),
       h('dt', {}, 'Evidence quality'), h('dd', {}, pct(c.evidence_quality, 0) + ' of the registry’s informativeness was used'),
       h('dt', {}, 'Calibration'), h('dd', {}, c.calibration.ece == null ? 'no matured labels yet' : `ECE ${num(c.calibration.ece)} over ${c.calibration.n} matured cases`),
-      h('dt', {}, 'Conflict'), h('dd', {}, num(p.conflict.mass, 2)),
+      h('dt', {}, 'Conflict'), h('dd', {}, num(p.conflict.mass, 2) + (p.guard && p.guard.triggered ? ` — guard raised ${p.guard.cost_optimal_action} to ${p.guard.final_action}` : '')),
       h('dt', {}, 'Methods'), h('dd', {}, `A ${pct(p.methods.A.p, 2)} · B ${pct(p.methods.B.p, 2)} · C ${pct(p.methods.C.p, 2)} (used: ${p.selected_method})`),
       h('dt', {}, 'Package hash'), h('dd', {}, h('code', {}, p.package_hash.slice(0, 20) + '…'))),
     h('h3', {style: 'margin-top:12px'}, 'Evidence'), ev, h('h3', {style: 'margin-top:12px'}, 'Evidence not used'), un, out);

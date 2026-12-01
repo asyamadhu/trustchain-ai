@@ -66,5 +66,7 @@ def run_scenario(sc: Scenario, system: Optional[System] = None, learn_every_s: f
         log.append({"case_id": cid, "t": t, "truth": c["truth"], "action": pkg["action"], "p": pkg["p"],
                     "amount": c["amount"], "prior": prior,
                     "fired": {k: v["fired"] for k, v in sig.items()}})
+    if use_probes:
+        sys_.run_probes(probe_fn, sc.duration_s, probe_rng)
     deliver(sc.duration_s + sys_.ledger.horizon("slow") + 1)
     return {"system": sys_, "world": world, "log": log, "truths": truths, "scenario": sc}

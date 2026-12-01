@@ -1,6 +1,10 @@
 # cost(action) = op + p * leak * amount + (1 - p) * friction * amount
 version: policy_v1
 default_method: C
+# Optional: never act more leniently than min_action when kept evidence conflicts strongly.
+# OFF by default: on the simulator it raised realised cost at every threshold tried (see docs/DESIGN_NOTES.md).
+# Enable with e.g.  conflict_guard: {threshold: 0.8, min_weight: 6.0, min_action: STEP_UP}
+conflict_guard: null
 actions:
   ALLOW:    {op: 0.0, leak: 1.00, friction: 0.00}
   STEP_UP:  {op: 0.5, leak: 0.30, friction: 0.01}

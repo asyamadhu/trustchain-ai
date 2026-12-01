@@ -28,7 +28,7 @@ class Breaker:
 
     def evaluate(self, sid: str, now: float) -> TrustState:
         state = self.reg.trust[sid]
-        h = self.health.p_below_floor(sid)
+        h = self.health.p_below_floor(sid, now)
         why = {"p_any_below": h["p_any_below"], "se_mean": h["se_mean"], "sp_mean": h["sp_mean"], "n": h["n"]}
         if state == TrustState.TRUSTED:
             over = h["n"] >= self.min_probes and h["p_any_below"] > self.trip

@@ -46,6 +46,16 @@ def best(p, amount, policy):
     return min(ORDER, key=lambda a: (round(c[a], 12), ORDER.index(a))), c
 
 
+def guarded(action, mass, weight, g):
+    """Conflict guard, re-implemented from the policy block (same rule as the engine)."""
+    if not g:
+        return action, False
+    active = round(mass, 9) >= g["threshold"] and round(weight, 9) >= g["min_weight"]
+    if active and ORDER.index(action) < ORDER.index(g["min_action"]):
+        return g["min_action"], True
+    return action, False
+
+
 def _expected_state(rec, decided_at, tol=1.0):
     """Recompute the rejection rules from the record itself."""
     if rec["trust"] != "trusted":
@@ -107,7 +117,17 @@ def replay(pkg: dict) -> dict:
     sel = pkg["selected_method"]
     p_sel = {"A": p_a, "C": p_c, "B": pkg["methods"]["B"]["p"]}[sel]
     chk("selected_probability", abs(p_sel - pkg["p"]) < TOL)
-    act, c = best(pkg["p"], case["amount"], pkg["policy"])
+    cost_act, c = best(pkg["p"], case["amount"], pkg["policy"])
+    logs_k = [v for _, v in best_by_lineage.values()]
+    pos = sum(v for v in logs_k if v > 0)
+    neg = -sum(v for v in logs_k if v < 0)
+    mass = 2.0 * min(pos, neg) / (pos + neg) if pos + neg > 0 else 0.0
+    chk("conflict_mass", abs(mass - pkg["conflict"]["mass"]) < TOL and abs(pos + neg - pkg["conflict"]["weight"]) < TOL,
+        f"recomputed mass {mass:.6f}")
+    act, triggered = guarded(cost_act, mass, pos + neg, pkg["policy"].get("conflict_guard"))
+    g = pkg.get("guard", {})
+    chk("conflict_guard", g.get("triggered", False) == triggered and g.get("final_action", act) == act,
+        f"guard {'raised' if triggered else 'did not raise'} {cost_act} to {act}")
     chk("action", act == pkg["action"], f"recomputed {act}")
     chk("expected_costs", all(abs(c[a] - pkg["expected_costs"][a]) < 1e-7 for a in ORDER))
-    return {"ok": all(x["ok"] for x in checks), "checks": checks, "recomputed": {"p": p_sel, "action": act}}
+    return {"ok": all(x["ok"] for x in checks), "checks": checks, "recomputed": {"p": p_sel, "action": act, "cost_optimal_action": cost_act}}
