@@ -42,3 +42,4 @@ for the M2 benchmark, not something to assume.
 ## Fix 4. One case, one decision (audit finding F2)
 `decide_case` raises `DuplicateCase` for a repeated case_id and the ledger uses a plain INSERT, so a replayed id can
 no longer overwrite a stored label (the API returns 409).
+
