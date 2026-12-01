@@ -33,14 +33,24 @@ function toast(text) {
   setTimeout(() => t.remove(), 6000);
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 document.getElementById('load').addEventListener('click', async (ev) => {
   const btn = ev.currentTarget, status = document.getElementById('status');
-  loading = true; btn.disabled = true; status.textContent = 'Running simulation (a few seconds)…';
+  loading = true; btn.disabled = true; status.textContent = 'Starting simulation…';
   try {
-    const r = await post('/demo/load?scenario=' + encodeURIComponent(document.getElementById('scenario').value) + '&n=1500');
-    status.textContent = `Loaded ${r.loaded}: ${r.cases} cases, ${r.breaker_events} trust transitions.`;
+    await post('/demo/load?scenario=' + encodeURIComponent(document.getElementById('scenario').value) + '&n=600');
+    for (;;) {                       // the server runs it in the background; poll until it finishes
+      await sleep(2000);
+      const j = await api('/demo/status');
+      if (j.status === 'running') { status.textContent = `Running simulation… ${Math.round(j.elapsed_s)} s`; continue; }
+      if (j.status === 'error') throw new Error(j.error);
+      const r = j.result;
+      status.textContent = `Loaded ${r.loaded}: ${r.cases} cases, ${r.breaker_events} trust transitions.`;
+      break;
+    }
     await go(current);
-  } catch (e) { status.textContent = 'Failed: ' + e.message; }
+  } catch (e) { status.textContent = 'Failed: ' + (e.message || 'server did not answer (it may be waking up; try again)'); }
   loading = false; btn.disabled = false;
 });
 

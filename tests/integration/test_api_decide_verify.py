@@ -54,7 +54,7 @@ def test_outcome_attribution_and_integrity(client):
 
 def test_ledger_sources_and_demo_load(client):
     assert client.get("/api/sources").json()["sources"]
-    r = client.post("/api/demo/load", params={"scenario": "silent_wrong", "n": 400})
+    r = client.post("/api/demo/load", params={"scenario": "silent_wrong", "n": 400, "wait": True})
     assert r.status_code == 200
     assert client.get("/api/ledger").json()["counts"]["matured"] > 0
     assert client.get("/api/demo/timeline").json()["scenario"] == "silent_wrong"
@@ -63,3 +63,17 @@ def test_ledger_sources_and_demo_load(client):
     assert client.get("/api/preview").status_code == 200
     assert client.get("/api/failures").status_code == 200
     assert client.get("/").status_code in (200, 404)
+
+
+def test_demo_load_runs_in_background_and_reports_status(client):
+    import time
+    r = client.post("/api/demo/load", params={"scenario": "baseline_clean", "n": 150})
+    assert r.status_code == 200 and r.json()["started"] is True
+    again = client.post("/api/demo/load", params={"scenario": "baseline_clean", "n": 150})
+    assert again.status_code in (200, 409)           # 409 while the first is still running
+    for _ in range(120):
+        st = client.get("/api/demo/status").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.5)
+    assert st["status"] == "done" and st["result"]["loaded"] == "baseline_clean"

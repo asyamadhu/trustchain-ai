@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Any, Optional
 
@@ -192,24 +193,17 @@ def snapshots():
     return [{k: v for k, v in r.items() if k != "params"} for r in s.snapshots.list()]
 
 
-@router.post("/demo/load")
-def demo_load(scenario: str = "centrepiece", n: int = 1500):
-    """Replace the live system with a fresh in-memory one, populated by a simulated scenario."""
+_job: dict = {"status": "idle"}
+_job_lock = threading.Lock()
+
+
+def _run_demo(scenario: str, n: int, path) -> dict:
     import tempfile
     from pathlib import Path
 
-    from trustchain.core.config import ROOT
     from trustchain.sim.runner import run_scenario
     from trustchain.sim.scenarios import load_scenario
 
-    import re
-    if not re.fullmatch(r"[a-z_]{1,40}", scenario):
-        raise HTTPException(404, "unknown scenario")
-    path = ROOT / "configs" / "scenarios" / f"{scenario}.yaml"
-    if not path.exists():
-        raise HTTPException(404, "unknown scenario")
-    if not 100 <= n <= 6000:
-        raise HTTPException(422, "n must be between 100 and 6000")
     sc = load_scenario(path)
     sc.n_cases = n
     tmp = Path(tempfile.mkdtemp(prefix="tc-demo-"))
@@ -226,6 +220,50 @@ def demo_load(scenario: str = "centrepiece", n: int = 1500):
     state.replace(system, {"scenario": scenario, "description": sc.description, "daily": [daily[k] for k in sorted(daily)],
                            "faults": [f.__dict__ for f in sc.faults], "n": n})
     return {"loaded": scenario, "cases": n, "breaker_events": len(system.breaker.events)}
+
+
+def _job_thread(scenario: str, n: int, path) -> None:
+    try:
+        result = _run_demo(scenario, n, path)
+        _job.update(status="done", result=result, finished_at=time.time())
+    except Exception as e:  # noqa: BLE001 - report to the poller instead of dying silently
+        _job.update(status="error", error=f"{type(e).__name__}: {e}", finished_at=time.time())
+
+
+@router.post("/demo/load")
+def demo_load(scenario: str = "centrepiece", n: int = 600, wait: bool = False):
+    """Replace the live system with a fresh one populated by a simulated scenario.
+
+    By default the simulation runs in a background thread and this returns at once (poll /demo/status);
+    small hosted instances are too slow to finish inside a proxy's request timeout. wait=true runs it inline.
+    """
+    import re
+
+    from trustchain.core.config import ROOT
+    if not re.fullmatch(r"[a-z_]{1,40}", scenario):
+        raise HTTPException(404, "unknown scenario")
+    path = ROOT / "configs" / "scenarios" / f"{scenario}.yaml"
+    if not path.exists():
+        raise HTTPException(404, "unknown scenario")
+    if not 100 <= n <= 6000:
+        raise HTTPException(422, "n must be between 100 and 6000")
+    if wait:
+        return _run_demo(scenario, n, path)
+    with _job_lock:
+        if _job.get("status") == "running":
+            raise HTTPException(409, "a simulation is already running; wait for it to finish")
+        _job.clear()
+        _job.update(status="running", scenario=scenario, n=n, started_at=time.time())
+        threading.Thread(target=_job_thread, args=(scenario, n, path), daemon=True).start()
+    return {"started": True, "scenario": scenario, "n": n}
+
+
+@router.get("/demo/status")
+def demo_status():
+    out = dict(_job)
+    if out.get("status") == "running":
+        out["elapsed_s"] = round(time.time() - out["started_at"], 1)
+    return out
 
 
 @router.get("/demo/timeline")
