@@ -15,6 +15,12 @@ breaker:
   cooldown_s: 600
   min_probes: 12
   max_cooldown_s: 14400
+label_channel:             # OPTIONAL second health channel from delayed fraud labels. OFF: too little label evidence to trip in tests (docs/claims.md #24)
+  enabled: false
+  half_life_s: 86400      # a label's weight halves every day
+  min_n: 15               # effective labelled cases needed before this channel may trip the breaker
+  trip_posterior: 0.99
+  weight_cap: 10.0        # cap on 1/propensity per label
 audit:
   band_lo: 0.05             # audit-sample HOLD/ESCALATE decisions whose p is inside this band
   band_hi: 0.60

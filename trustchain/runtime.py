@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 import sqlite3
 from typing import Callable, Optional
@@ -26,6 +27,8 @@ from trustchain.ledger.label_validation import LabelValidator
 from trustchain.ledger.outcomes import OutcomeLedger
 from trustchain.probes.breaker import Breaker
 from trustchain.probes.health import ProbeHealth
+from trustchain.probes.label_health import LabelHealth
+from trustchain.ledger.propensity import ipw_weight
 from trustchain.probes.scheduler import ProbeScheduler
 
 SAMPLES = 300
@@ -49,7 +52,10 @@ class System:
         self.validator = LabelValidator(self.db, self.ledger, self.cfg)
         self.snapshots = SnapshotStore(self.db)
         self.health = ProbeHealth(self.registry, half_life_s=self.cfg["probe"].get("half_life_s"))
-        self.breaker = Breaker(self.registry, self.health, self.cfg["breaker"])
+        lc = self.cfg.get("label_channel", {})
+        self.label_health = (LabelHealth(self.registry, half_life_s=lc.get("half_life_s", 86400.0),
+                                         weight_cap=lc.get("weight_cap", 10.0)) if lc.get("enabled", False) else None)
+        self.breaker = Breaker(self.registry, self.health, self.cfg["breaker"], self.label_health, lc)
         self.scheduler = ProbeScheduler(self.cfg["probe"]["interval_s"], self.cfg["probe"]["per_source_per_round"])
         self.signer = Signer.load_or_create(key_path or self.settings.signing_key_path) if key_path else None
         self.checkpoint_dir = checkpoint_dir or self.settings.checkpoint_dir
@@ -121,7 +127,19 @@ class System:
             status, reason = self.validator.submit(case_id, label, reviewer, ts)
             if status == "accepted":
                 self.chain.append("outcome", {"case_id": case_id, "label": label, "reviewer": reviewer}, ts)
+                self._feed_label_channel(case_id, label)
         return status, reason
+
+    def _feed_label_channel(self, case_id: str, label: int) -> None:
+        if self.label_health is None:
+            return
+        row = self.ledger.get(case_id)
+        w = ipw_weight(row["propensity"]) if row else None
+        if row is None or w is None:
+            return
+        for sid, fired in json.loads(row["signals"]).get("fired", {}).items():
+            if sid in self.registry.specs:
+                self.label_health.record_label(sid, int(label), bool(fired), row["decided_at"], w)
 
     def refresh_calibration(self) -> dict:
         rep = calibration_report(self.ledger.matured())
