@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from trustchain.api.deps import client_inputs_allowed, get_system, rate_limit, require_admin, state
+from trustchain.api.deps import client_inputs_allowed, get_system, live_guard, rate_limit, require_admin, state
 from trustchain.api.websocket import hub
 from trustchain.attribution.reports import render
 from trustchain.audit.anchoring import check_anchors
@@ -260,6 +260,10 @@ def _run_demo(scenario: str, n: int, path) -> dict:
         d["n"] += 1
         d["blocked"] += r["action"] in ("HOLD", "ESCALATE")
         d["fraud"] += r["truth"]
+    global _live
+    if _live is not None:                    # a scenario load replaces the system, so stop the live run first
+        _live.shutdown()
+        _live = None
     state.replace(system, {"scenario": scenario, "description": sc.description, "daily": [daily[k] for k in sorted(daily)],
                            "faults": [f.__dict__ for f in sc.faults], "n": n})
     return {"loaded": scenario, "cases": n, "breaker_events": len(system.breaker.events)}
@@ -315,3 +319,80 @@ def demo_status():
 def demo_timeline():
     s = get_system()
     return {**state.demo, "breaker_events": s.breaker.events}
+
+
+# ---------------- live control room ----------------
+_live = None
+_live_lock = threading.Lock()
+
+
+class FaultRequest(BaseModel):
+    kind: str
+    source_id: str
+    severity: float = Field(default=0.1, ge=0.0, le=1.0)
+    probe_aware: bool = False
+
+
+def _need_live():
+    if _live is None:
+        raise HTTPException(409, "the live simulation is not running; press Start")
+    return _live
+
+
+@router.post("/live/start", dependencies=[Depends(live_guard)])
+def live_start(request: Request, cps: float = 6.0, reset: bool = False):
+    """Start (or resume) the live simulation. With reset=true, or on first use, builds a fresh system."""
+    global _live
+    from trustchain.sim.live import LiveSim
+    rate_limit("live_start", request, 10, 60.0)
+    with _live_lock:
+        if _live is None or reset:
+            if _live is not None:
+                _live.shutdown()
+            _live = LiveSim(on_event=hub.publish)
+            state.replace(_live.system, {"scenario": "live", "description": "live simulation", "faults": [], "n": 0})
+        _live.set_speed(cps)
+        _live.start()
+        return {"started": True}
+
+
+@router.post("/live/pause", dependencies=[Depends(live_guard)])
+def live_pause():
+    _need_live().pause()
+    return {"paused": True}
+
+
+@router.post("/live/speed", dependencies=[Depends(live_guard)])
+def live_speed(cps: float):
+    _need_live().set_speed(cps)
+    return {"cps": _live.cps}
+
+
+@router.post("/live/fault", dependencies=[Depends(live_guard)])
+def live_fault(req: FaultRequest):
+    try:
+        return _need_live().inject(req.kind, req.source_id, req.severity, req.probe_aware)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.post("/live/clear", dependencies=[Depends(live_guard)])
+def live_clear():
+    return {"cleared": _need_live().clear_faults()}
+
+
+@router.post("/live/tamper", dependencies=[Depends(live_guard)])
+def live_tamper():
+    return _need_live().tamper()
+
+
+@router.post("/live/restore", dependencies=[Depends(live_guard)])
+def live_restore():
+    return _need_live().restore()
+
+
+@router.get("/live/state")
+def live_state(since: int = 0):
+    if _live is None:
+        return {"started": False}
+    return {"started": True, **_live.state(since)}

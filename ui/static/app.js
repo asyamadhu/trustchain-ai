@@ -6,10 +6,11 @@ import * as ledger from './views/ledger.js';
 import * as failure from './views/failure.js';
 import * as preview from './views/preview.js';
 import * as integrity from './views/integrity.js';
+import * as live from './views/live.js';
 
-const TABS = [['decision', 'Decisions', decision], ['sources', 'Sources & trust', sources], ['ledger', 'Outcome ledger', ledger],
+const TABS = [['live', 'Control Room', live], ['decision', 'Decisions', decision], ['sources', 'Sources & trust', sources], ['ledger', 'Outcome ledger', ledger],
               ['failure', 'Failure attribution', failure], ['preview', 'Learning & preview', preview], ['integrity', 'Integrity', integrity]];
-let current = 'decision';
+let current = 'live';
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
 
@@ -17,6 +18,7 @@ function renderTabs() {
   tabs.replaceChildren(...TABS.map(([id, label]) => h('button', {class: id === current ? 'active' : '', onclick: () => go(id)}, label)));
 }
 export async function go(id) {
+  if (current !== id) { const prev = TABS.find(t => t[0] === current); if (prev && prev[2].teardown) prev[2].teardown(); }
   current = id; renderTabs();
   view.replaceChildren(h('p', {class: 'muted'}, 'Loading…'));
   try { await TABS.find(t => t[0] === id)[2].render(view); }
@@ -66,4 +68,4 @@ function connect() {
   } catch (e) { /* websocket unavailable */ }
 }
 connect();
-go('decision');
+go('live');

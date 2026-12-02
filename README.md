@@ -32,3 +32,14 @@ make experiments               # writes experiments/results/results_table.md  (a
 | `docs/` | architecture, hand calculations, metrics, limitations, demo script |
 
 Read `docs/limitations.md` before presenting. Third-party material is listed in `DISCLOSURES.md`.
+
+## Control Room (live demo)
+
+The first tab runs a live, simulated stream of decisions through the real engine. You can:
+
+- **Break a source while it runs** (it misses fraud, cries wolf, goes stale, stops answering, or its upstream vendor shifts) and watch the probes, the breaker and the decisions react. The system is never told what was planted.
+- **See each step** of a decision (weigh, fuse, check conflict, decide, record, re-check) with live counters.
+- **Tamper with a stored decision** and watch the audit chain flag the exact entry.
+- **Run the guided story**, an 8-step, 100-second narrated walk through all of the above.
+
+All traffic is simulated; "truth" labels are visible only because it is a simulation. The Control Room is rate-limited and capped at 8,000 cases per run. Set `LIVE_REQUIRES_ADMIN=1` to lock it behind `ADMIN_TOKEN`.

@@ -79,3 +79,12 @@ def rate_limit(bucket: str, request: Request, limit: int, per_s: float) -> None:
     if len(q) >= limit:
         raise HTTPException(429, f"rate limit: at most {limit} per {int(per_s)} s")
     q.append(now)
+
+
+def live_guard(request: Request) -> None:
+    """The Control Room is an isolated, bounded simulation, so visitors may use it without the admin token.
+    It is rate-limited per client; set LIVE_REQUIRES_ADMIN=1 to lock it behind ADMIN_TOKEN like the write routes."""
+    if os.environ.get("LIVE_REQUIRES_ADMIN", "") == "1":
+        require_admin(request)
+        return
+    rate_limit("live", request, 90, 60.0)

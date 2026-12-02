@@ -12,7 +12,7 @@ export async function render(root) {
   show(detail, rows[0].id);
 }
 
-async function show(el, id) {
+export async function show(el, id) {
   el.replaceChildren(h('p', {class: 'muted'}, 'Loading…'));
   const p = await api('/packages/' + encodeURIComponent(id));
   const c = p.confidence, u = c.prediction_uncertainty;
