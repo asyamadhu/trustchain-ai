@@ -21,7 +21,10 @@ def run_scenario(sc: Scenario, system: Optional[System] = None, learn_every_s: f
     sys_.cfg["labels"].update(sc.label_overrides)
     sys_.ledger.cfg = sys_.cfg
     rng = np.random.default_rng(sc.seed)
-    world = SimWorld(sys_.registry, sc.faults, rho=sc.rho)
+    world = SimWorld(sys_.registry, sc.faults, rho=sc.rho,
+                     true_params={k: (v["se"], v["sp"]) for k, v in sc.true_params.items()},
+                     hidden_corr=sc.hidden_corr, probe_shift=sc.probe_shift)
+    under_rng = np.random.default_rng(sc.seed + 3)
     scorer = fit_scorer(sc.seed, sc.base_rate)
     probe_fn = make_probe_fn(world, np.random.default_rng(sc.seed + 1))
     probe_rng = np.random.default_rng(sc.seed + 2)
@@ -62,7 +65,10 @@ def run_scenario(sc: Scenario, system: Optional[System] = None, learn_every_s: f
         stream = pick_stream(rng)
         pkg = sys_.decide_case(Case(case_id=cid, amount=c["amount"], prior=prior, created_at=t), evs, t, stream)
         truths[cid] = c["truth"]
-        heapq.heappush(arrivals, (label_arrival(c["truth"], stream, t, sys_.cfg["labels"], rng), cid, c["truth"]))
+        reported = c["truth"]
+        if sc.underreport and reported == 1 and pkg["action"] in ("ALLOW", "STEP_UP") and under_rng.random() < sc.underreport:
+            reported = 0                            # the fraud was never noticed: the label says legit
+        heapq.heappush(arrivals, (label_arrival(c["truth"], stream, t, sys_.cfg["labels"], rng), cid, reported))
         log.append({"case_id": cid, "t": t, "truth": c["truth"], "action": pkg["action"], "p": pkg["p"],
                     "amount": c["amount"], "prior": prior,
                     "fired": {k: v["fired"] for k, v in sig.items()}})

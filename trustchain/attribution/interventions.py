@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from typing import Optional
 
 from trustchain.core.schemas import Action, Policy
-from trustchain.engine.actions import choose_action
+from trustchain.engine.actions import apply_conflict_guard, choose_action
 from trustchain.engine.aggregation import Item, collapse_by_lineage, posterior
+from trustchain.engine.conflicts import describe_conflict
 
 NEUTRALIZE, CORRECT = "neutralize", "correct"
 
@@ -46,6 +47,8 @@ def outcome_after(pkg: dict, policy: Policy, interventions: tuple[Intervention, 
     kept, _ = collapse_by_lineage(out)
     p = posterior(pkg["case"]["prior"], kept)
     action, _ = choose_action(p, pkg["case"]["amount"], policy)
+    c = describe_conflict(kept)
+    action, _ = apply_conflict_guard(action, c["mass"], c["weight"], policy)     # same rule the decision used
     return {"p": p, "action": action.value}
 
 

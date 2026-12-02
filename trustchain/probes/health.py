@@ -10,7 +10,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Optional
 
-from scipy.stats import beta as beta_dist
+import numpy as np
+from scipy.special import betainc
 
 from trustchain.core.registry import Registry
 
@@ -33,29 +34,47 @@ class ProbeHealth:
         self.pos[source_id].clear()
         self.neg[source_id].clear()
 
-    def _w(self, ts: Optional[float], now: Optional[float]) -> float:
-        if ts is None or now is None or not self.half_life_s:
-            return 1.0
-        return 0.5 ** (max(now - ts, 0.0) / self.half_life_s)
+    def _prune(self, d: deque, now: Optional[float]) -> None:
+        """Drop probes older than 10 half-lives: their weight is below 0.1% and they only cost time."""
+        if not self.half_life_s or now is None:
+            return
+        horizon = now - 10.0 * self.half_life_s
+        while d and d[0][0] is not None and d[0][0] < horizon:
+            d.popleft()
+
+    def _sums(self, d: deque, now: Optional[float]) -> tuple[float, float]:
+        """(weight of probes that fired, weight of probes that did not)."""
+        if not d:
+            return 0.0, 0.0
+        ts = np.array([np.nan if t is None else t for t, _ in d], dtype=float)
+        fired = np.array([f for _, f in d], dtype=bool)
+        if not self.half_life_s or now is None:
+            w = np.ones(len(d))
+        else:
+            w = np.where(np.isnan(ts), 1.0, 0.5 ** (np.maximum(now - ts, 0.0) / self.half_life_s))
+        return float(w[fired].sum()), float(w[~fired].sum())
+
+    def _counts(self, sid: str, now: Optional[float]):
+        self._prune(self.pos[sid], now)
+        self._prune(self.neg[sid], now)
+        tp, fn = self._sums(self.pos[sid], now)
+        fp, tn = self._sums(self.neg[sid], now)
+        return tp, fn, tn, fp
 
     def n_probes(self, source_id: str, now: Optional[float] = None) -> float:
         """Effective number of probes (age-weighted)."""
-        return sum(self._w(t, now) for t, _ in self.pos[source_id]) + \
-            sum(self._w(t, now) for t, _ in self.neg[source_id])
+        return float(sum(self._counts(source_id, now)))
 
     def _posteriors(self, sid: str, now: Optional[float]):
         s = self.reg.specs[sid]
         k = self.prior_strength
-        tp = sum(self._w(t, now) for t, f in self.pos[sid] if f)
-        fn = sum(self._w(t, now) for t, f in self.pos[sid] if not f)
-        tn = sum(self._w(t, now) for t, f in self.neg[sid] if not f)
-        fp = sum(self._w(t, now) for t, f in self.neg[sid] if f)
+        tp, fn, tn, fp = self._counts(sid, now)
         return (s.se * k + tp, (1 - s.se) * k + fn), (s.sp * k + tn, (1 - s.sp) * k + fp)
 
     def p_below_floor(self, sid: str, now: Optional[float] = None) -> dict:
         s = self.reg.specs[sid]
         (sa, sb), (pa, pb) = self._posteriors(sid, now)
-        p_se = float(beta_dist.cdf(s.floor_se, sa, sb))
-        p_sp = float(beta_dist.cdf(s.floor_sp, pa, pb))
+        p_se = float(betainc(sa, sb, s.floor_se))
+        p_sp = float(betainc(pa, pb, s.floor_sp))
         return {"p_se_below": p_se, "p_sp_below": p_sp, "p_any_below": 1 - (1 - p_se) * (1 - p_sp),
-                "se_mean": sa / (sa + sb), "sp_mean": pa / (pa + pb), "n": self.n_probes(sid, now)}
+                "se_mean": sa / (sa + sb), "sp_mean": pa / (pa + pb), "n": float(sum(self._counts(sid, now)))}

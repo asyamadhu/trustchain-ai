@@ -11,11 +11,15 @@ from trustchain.sim.faults import Fault
 
 class SimWorld:
     def __init__(self, registry: Registry, faults: list[Fault], rho: float = 0.85,
-                 true_params: Optional[dict[str, tuple[float, float]]] = None):
+                 true_params: Optional[dict[str, tuple[float, float]]] = None,
+                 hidden_corr: Optional[list] = None, probe_shift: Optional[dict] = None):
         self.specs = registry.specs
         self.faults = faults
         self.rho = rho
-        self.true = true_params or {s: (sp.se, sp.sp) for s, sp in self.specs.items()}
+        self.true = {s: (sp.se, sp.sp) for s, sp in self.specs.items()}
+        self.true.update(true_params or {})
+        self.hidden = [(h["a"], h["b"], float(h["rho"])) for h in (hidden_corr or [])]
+        self.probe_shift = probe_shift or {}
         self.groups: dict[str, list[str]] = {}
         for sid in sorted(self.specs):
             self.groups.setdefault(self.specs[sid].lineage, []).append(sid)
@@ -69,6 +73,9 @@ class SimWorld:
                 if self.is_stale(sid, t):
                     age = self.specs[sid].max_age_s + rng.uniform(60, 600)
                 out[sid] = {"fired": fired, "observed_at": t - age}
+        for a, b, rho in self.hidden:                 # undeclared dependence: b copies a, across lineages
+            if a in out and b in out and rng.random() < rho:
+                out[b]["fired"] = out[a]["fired"]
         return out
 
     def probe(self, sid: str, truth: int, t: float, rng: np.random.Generator) -> Optional[bool]:
@@ -79,4 +86,6 @@ class SimWorld:
         lineage = self.specs[sid].lineage
         if self._fault("shared_upstream", lineage, t):
             se, sp = self._upstream_params(lineage, t)
+        se = min(max(se + self.probe_shift.get("se", 0.0), 0.01), 0.99)     # probes need not look like live traffic
+        sp = min(max(sp + self.probe_shift.get("sp", 0.0), 0.01), 0.99)
         return bool(rng.random() < (se if truth else 1 - sp))

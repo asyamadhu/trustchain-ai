@@ -6,16 +6,20 @@ import threading
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from trustchain.api.deps import get_system, state
+from trustchain.api.deps import client_inputs_allowed, get_system, rate_limit, require_admin, state
 from trustchain.api.websocket import hub
 from trustchain.attribution.reports import render
+from trustchain.audit.anchoring import check_anchors
+from trustchain.verifier.mutation import mutation_report
 from trustchain.attribution.search import attribute
 from trustchain.core.errors import DuplicateCase
 from trustchain.core.schemas import Case
 from trustchain.evidence.ingestion import ingest
+from trustchain.probes.incidents import group_incidents
+from trustchain.learning.calibration import band_report
 from trustchain.learning.decision_diff import decision_diff, with_params
 from trustchain.learning.source_health import learn
 from trustchain.ledger.observability import summary
@@ -62,15 +66,17 @@ def sources():
                     "trust": s.registry.trust[sid].value, "se": prm.se_mean, "sp": prm.sp_mean,
                     "prior_se": spec.se, "prior_sp": spec.sp, "floor_se": spec.floor_se, "floor_sp": spec.floor_sp,
                     "probe": s.health.p_below_floor(sid)})
-    return {"sources": out, "breaker_events": s.breaker.events[-50:]}
+    inc = group_incidents(s.breaker.events)
+    return {"sources": out, "breaker_events": s.breaker.events[-50:], "incidents": inc,
+            "n_transitions": len(s.breaker.events)}
 
 
-@router.post("/decide")
+@router.post("/decide", dependencies=[Depends(require_admin)])
 def decide_route(req: DecideRequest):
     s = get_system()
-    now = req.now if req.now is not None else time.time()
+    now = req.now if (req.now is not None and client_inputs_allowed()) else time.time()
     evs, problems = ingest([e.model_dump() for e in req.evidence], s.registry)
-    prior = req.prior if req.prior is not None else s.cfg["prior_base_rate"]
+    prior = req.prior if (req.prior is not None and client_inputs_allowed()) else s.cfg["prior_base_rate"]
     if req.stream not in ("fast", "slow"):
         raise HTTPException(422, "stream must be 'fast' or 'slow'")
     try:
@@ -105,13 +111,16 @@ def verify(package_id: str):
     p = get_system().get_package(package_id)
     if p is None:
         raise HTTPException(404, "unknown package")
-    return verify_package(json.loads(json.dumps(p)))
+    sys_ = get_system()
+    out = verify_package(json.loads(json.dumps(p)))
+    out["anchors"] = check_anchors(json.loads(json.dumps(p)), sys_.chain, sys_.snapshots)
+    return out
 
 
-@router.post("/outcomes")
+@router.post("/outcomes", dependencies=[Depends(require_admin)])
 def outcomes(req: OutcomeRequest):
     s = get_system()
-    status, reason = s.submit_label(req.case_id, req.label, req.reviewer, req.ts if req.ts is not None else time.time())
+    status, reason = s.submit_label(req.case_id, req.label, req.reviewer, req.ts if (req.ts is not None and client_inputs_allowed()) else time.time())
     if status == "rejected":
         raise HTTPException(422, reason)
     return {"status": status, "reason": reason}
@@ -122,11 +131,13 @@ def ledger():
     s = get_system()
     out = summary(s.ledger, now=max([r["decided_at"] for r in s.ledger.all()] or [0.0]))
     out["calibration"] = s.refresh_calibration()
+    out["reliability"] = band_report(s.ledger.matured())
     return out
 
 
 @router.post("/attribute/{package_id}")
-def attribute_route(package_id: str):
+def attribute_route(package_id: str, request: Request):
+    rate_limit("attribute", request, 20, 60.0)
     s = get_system()
     p = s.get_package(package_id)
     if p is None:
@@ -149,12 +160,39 @@ def failures(limit: int = 20):
     return out[-limit:][::-1]
 
 
+@router.get("/pubkey")
+def pubkey():
+    """The public key checkpoints must verify against. Publish this value (README) so it is not just
+    whatever the checkpoint file claims."""
+    s = get_system()
+    return {"public_key": s.signer.public_hex if s.signer else None}
+
+
+_mut_cache: dict = {}
+
+
+@router.get("/mutation")
+def mutation(request: Request):
+    """Tamper with recent genuine packages in known ways and report how many tampered copies are caught."""
+    rate_limit("mutation", request, 6, 60.0)
+    s = get_system()
+    ids = list(s.packages)[-8:]
+    key = (id(s), tuple(ids))
+    if key not in _mut_cache:
+        pk = [json.loads(json.dumps(s.get_package(i))) for i in ids if s.get_package(i)]
+        pk = [p for p in pk if p.get("commitments")]
+        _mut_cache.clear()
+        _mut_cache[key] = mutation_report(pk, s) if len(pk) >= 2 else {"groups": {}, "rows": [], "packages": len(pk),
+                                                                       "note": "need at least 2 packages with commitments"}
+    return _mut_cache[key]
+
+
 @router.get("/integrity")
 def integrity():
     return get_system().integrity()
 
 
-@router.post("/checkpoint")
+@router.post("/checkpoint", dependencies=[Depends(require_admin)])
 def checkpoint():
     s = get_system()
     try:
@@ -176,13 +214,13 @@ def preview():
     return d
 
 
-@router.post("/learn")
+@router.post("/learn", dependencies=[Depends(require_admin)])
 def learn_route():
     s = get_system()
     return s.learn_and_gate(max([r["decided_at"] for r in s.ledger.all()] or [time.time()]))
 
 
-@router.post("/rollback")
+@router.post("/rollback", dependencies=[Depends(require_admin)])
 def rollback(version: Optional[int] = None):
     s = get_system()
     try:
@@ -236,7 +274,7 @@ def _job_thread(scenario: str, n: int, path) -> None:
 
 
 @router.post("/demo/load")
-def demo_load(scenario: str = "centrepiece", n: int = 600, wait: bool = False):
+def demo_load(request: Request, scenario: str = "centrepiece", n: int = 600, wait: bool = False):
     """Replace the live system with a fresh one populated by a simulated scenario.
 
     By default the simulation runs in a background thread and this returns at once (poll /demo/status);
@@ -252,7 +290,9 @@ def demo_load(scenario: str = "centrepiece", n: int = 600, wait: bool = False):
         raise HTTPException(404, "unknown scenario")
     if not 100 <= n <= 6000:
         raise HTTPException(422, "n must be between 100 and 6000")
+    rate_limit("demo_load", request, 4, 60.0)
     if wait:
+        require_admin(request)              # inline runs hold a request open; only for local/admin use
         return _run_demo(scenario, n, path)
     with _job_lock:
         if _job.get("status") == "running":

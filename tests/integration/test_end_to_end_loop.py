@@ -36,7 +36,8 @@ def test_every_decision_package_verifies(run):
 
 def test_chain_holds_the_same_packages(run):
     s, _ = run
-    e = json.loads(s.chain.get(1)["payload"])
+    first = next(r for r in s.chain.entries() if r["kind"] == "decision")      # entry 1 is the initial snapshot
+    e = json.loads(first["payload"])
     assert e["package"]["package_hash"] == s.packages[e["package"]["package_id"]]["package_hash"]
 
 

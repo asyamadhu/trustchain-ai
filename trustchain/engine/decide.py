@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import Iterable, Optional
 
 import numpy as np
@@ -20,13 +21,25 @@ from trustchain.engine.voi import value_of_information
 ENGINE_VERSION = "1.0"
 
 
+def _code_hash() -> str:
+    """Hash of the engine source files that produced a decision (stdlib only, computed once at import)."""
+    h = hashlib.sha256()
+    for f in sorted(Path(__file__).parent.glob("*.py")):
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+CODE_HASH = _code_hash()
+
+
 def case_seed(case_id: str) -> int:
     return int(hashlib.sha256(case_id.encode()).hexdigest()[:8], 16)
 
 
 def decide(case: Case, evidence: list[Evidence], registry: Registry, policy: Policy, now: float,
            unavailable: Iterable[str] = (), calibration: Optional[dict] = None,
-           samples: int = 2000, tolerance_s: float = 1.0) -> dict:
+           samples: int = 2000, tolerance_s: float = 1.0, context: Optional[dict] = None) -> dict:
     unavailable = set(unavailable)
     records: list[dict] = []
     seen: dict[str, dict] = {}
@@ -139,6 +152,11 @@ def decide(case: Case, evidence: list[Evidence], registry: Registry, policy: Pol
         "guard": guard,
         "expected_costs": costs,
         "action": action.value,
+        "commitments": {
+            "params_hash": canonical_hash(registry.snapshot_params()),
+            "trust_hash": canonical_hash({sid: registry.trust[sid].value for sid in sorted(registry.ids())}),
+            "engine_version": ENGINE_VERSION, "code_hash": CODE_HASH, **(context or {}),
+        },
         "hashes": {
             "policy": canonical_hash(policy.snapshot()),
             "evidence": canonical_hash(records),

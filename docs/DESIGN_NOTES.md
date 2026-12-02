@@ -64,3 +64,42 @@ numpy version for B and C. The verifier re-draws the Beta samples itself and che
   refused. `Case-1`, ` CASE-1 ` and full-width spellings are one case. Labels are canonicalised the same way.
 - Tests: 12 threads race one id (exactly one decision, valid chain); 8 concurrent API posts give one 200 and seven
   409s; a simulated lost race rolls back cleanly.
+
+## Fix 7. Review batch: must-fix items
+- **Verifier fails closed.** A package with missing, out-of-range (100-20,000) or non-integer sampling fields is
+  invalid. The seed is derived from the case id by the verifier, never read from the package. v1-era packages
+  therefore now fail the interval check; that is intended.
+- **Ablation, omission audit and failure attribution use the guarded action** (the one actually taken), tested
+  against fresh engine decisions.
+- **Pinned checkpoint key.** `integrity()` verifies checkpoints against `CHECKPOINT_PUBKEY` or, failing that, the
+  server's own signing key, never the key embedded in the checkpoint file. With neither, it reports UNPINNED.
+  `GET /api/pubkey` returns the key to publish.
+- **API lock-down.** `/decide`, `/outcomes`, `/learn`, `/rollback`, `/checkpoint` need `X-Admin-Token`
+  (`ADMIN_TOKEN`); with no token configured they accept direct loopback callers only. `/demo/load` is rate limited
+  (4/min/IP) and `wait=true` is admin-only; `/attribute` is limited to 20/min/IP. Client-supplied `now`, `ts` and
+  `prior` are ignored unless `ALLOW_CLIENT_INPUTS=1`.
+- **Not verified by the verifier** (listed in every report as `not_verified`): the confidence block,
+  `evidence_quality`, the unfetched/value-of-information block, and the prior and source parameters themselves.
+- **.gitignore** ignored `tests/data/` through the pattern `data/`; it is now `/data/`.
+
+## Fix 8. Benchmark, commitments, dashboard (second review batch)
+- **Benchmark** (`python -m experiments.benchmark`, results in `experiments/results/benchmark.md`): 20 reporting seeds
+  (100-119), 7 scenarios, paired differences with bootstrap CIs, B0 threshold tuned on seeds 0-4 only. Four scenarios
+  are less circular than v1: `misspecified` (true Se/Sp differ from the priors, probes optimistic, 30% of allowed
+  fraud unreported, a hidden correlation), `hidden_dependence` (undeclared correlation across lineages),
+  `threshold_fault` (a mild fault near the trip threshold). Honest reading of the first run:
+  quarantine detects faults (20/20 silent faults; median 22 probe rounds, 9 decisions) and never tripped falsely
+  in about 1.04 million clean source-rounds, but **no paired cost benefit of probes, dependency handling, or audit
+  sampling is demonstrated** (all CIs include zero). Fusion itself beats every simple baseline by a wide margin,
+  which is partly circular because the simulator generates signals the way the engine models them.
+- **Commitments and anchors** (`audit/anchoring.py`): every package commits to the parameter hash, the trust-state hash,
+  the snapshot version, the engine version and a hash of the engine source. `check_anchors` verifies that the package
+  equals the one written to the chain at decision time, that the parameters match the snapshot entry on the chain,
+  and that the trust state matches the breaker events recorded before the decision. Still missing: independent
+  attestation of the code hash, trust-state persistence across restarts, and prior-model replay.
+- **Verifier mutation sweep** (`verifier/mutation.py`, dashboard Integrity tab): 20 verified-field mutants must all be caught by
+  recomputation. The sweep found two real gaps in my own verifier, now closed: a changed `selected_method` and a
+  changed per-evidence `log_lr` both slipped through. Display fields are not recomputed but cannot be altered after issue (anchors).
+- **Dashboard**: breaker events grouped into incidents; tiny probabilities shown as "<0.01%"; reliability by risk band with Brier skill versus the prior.
+- **Removed**: `learning/conformal.py` and `learning/shadow.py` (unused).
+- **Speed**: probe health uses vectorised, pruned windows and `scipy.special.betainc`; a 1,500-case run takes about 5 s.

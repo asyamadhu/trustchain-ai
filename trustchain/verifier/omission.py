@@ -1,7 +1,7 @@
 """Omission audit: could evidence the system did NOT use have changed the decision?"""
 from __future__ import annotations
 
-from trustchain.verifier.replay import best, llr, post
+from trustchain.verifier.replay import final_action, llr, post
 
 
 def audit_omissions(pkg: dict) -> dict:
@@ -21,8 +21,9 @@ def audit_omissions(pkg: dict) -> dict:
             continue
         flips = {}
         for fired in (True, False):
-            p = post(case["prior"], base_logs + [llr(u["se"], u["sp"], fired)])
-            a, _ = best(p, case["amount"], policy)
+            logs = base_logs + [llr(u["se"], u["sp"], fired)]
+            p = post(case["prior"], logs)
+            a, _, _ = final_action(p, case["amount"], policy, logs)
             flips["if_fired" if fired else "if_quiet"] = a
         rows.append({"source_id": u["source_id"], "state": u["state"], "outcomes": flips,
                      "could_flip": any(a != pkg["action"] for a in flips.values()),

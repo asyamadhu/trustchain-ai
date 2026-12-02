@@ -48,6 +48,8 @@ def cmd_verify_chain(a) -> int:
     rep = system.integrity()
     print(json.dumps(rep, indent=2))
     ok = rep["chain_ok"] and all(c["ok"] for c in rep["checkpoints"])
+    if not rep["key_pinned"]:
+        print("WARNING: no pinned public key. Set CHECKPOINT_PUBKEY to the key you published.")
     print("INTEGRITY OK" if ok else "INTEGRITY FAILURE")
     return 0 if ok else 1
 

@@ -75,21 +75,46 @@ def sample_interval(prior, items, seed, n, lo=5.0, hi=95.0):
     return float(p.mean()), float(np.percentile(p, lo)), float(np.percentile(p, hi)), float(p.std())
 
 
-def _check_sampled(name, claim, prior, items, chk, mean_key="p"):
-    """Recompute method B or C. Exact match is required on the same numpy version. On a different version
-    the random stream may differ, so fall back to a Monte Carlo band (6 sigma of the difference of two means)."""
-    if "n_samples" not in claim:
-        chk(name + "_interval", True, "legacy package: sampling parameters not recorded, not re-checked")
+MIN_SAMPLES, MAX_SAMPLES = 100, 20000
+
+
+def case_seed(case_id: str) -> int:
+    """Seed rule of the documented method: first 8 hex digits of sha256(case_id). Derived here, never read
+    from the package, so a forger cannot choose a convenient random stream."""
+    return int(hashlib.sha256(case_id.encode()).hexdigest()[:8], 16)
+
+
+def _check_sampled(name, claim, case_id, prior, items, chk, mean_key="p"):
+    """Recompute method B or C. Fail closed: a package without usable sampling fields is invalid.
+    Exact match is required on the same numpy version. On a different version the random stream may
+    differ, so fall back to a Monte Carlo band (6 sigma of the difference of two means) and nothing wider."""
+    n = claim.get("n_samples")
+    if not isinstance(n, int) or isinstance(n, bool) or not MIN_SAMPLES <= n <= MAX_SAMPLES:
+        chk(name + "_interval", False, f"n_samples missing or outside [{MIN_SAMPLES}, {MAX_SAMPLES}]: {n!r}")
         return None
-    n = int(claim["n_samples"])
-    m, lo, hi, sd = sample_interval(prior, items, claim["seed"], n)
+    seed = case_seed(case_id)
+    if claim.get("seed") != seed:
+        chk(name + "_interval", False, f"seed {claim.get('seed')!r} is not the one derived from the case id")
+        return None
+    m, lo, hi, sd = sample_interval(prior, items, seed, n)
     same = claim.get("numpy") == np.__version__
     tol = 1e-9 if same else max(1e-9, 6.0 * math.sqrt(2.0) * sd / math.sqrt(n))
-    ok = (abs(m - claim[mean_key]) <= tol and abs(lo - claim["lo"]) <= max(tol, 1e-9) * (1 if same else 3)
-          and abs(hi - claim["hi"]) <= max(tol, 1e-9) * (1 if same else 3))
+    ok = (abs(m - claim[mean_key]) <= tol and abs(lo - claim["lo"]) <= tol * (1 if same else 3)
+          and abs(hi - claim["hi"]) <= tol * (1 if same else 3))
     chk(name + "_interval", ok, f"recomputed p={m:.6f} [{lo:.6f}, {hi:.6f}] "
         f"({'exact' if same else 'MC band'}; numpy {np.__version__})")
     return m
+
+
+def final_action(p, amount, policy, logs):
+    """Cost-matrix action, then the conflict guard from the policy (same rule as the engine).
+    logs: log likelihood ratios of the evidence that was kept. Returns (action, cost_optimal_action, triggered)."""
+    cost_act, _ = best(p, amount, policy)
+    pos = sum(v for v in logs if v > 0)
+    neg = -sum(v for v in logs if v < 0)
+    mass = 2.0 * min(pos, neg) / (pos + neg) if pos + neg > 0 else 0.0
+    act, triggered = guarded(cost_act, mass, pos + neg, policy.get("conflict_guard"))
+    return act, cost_act, triggered
 
 
 def _expected_state(rec, decided_at, tol=1.0):
@@ -134,6 +159,11 @@ def replay(pkg: dict) -> dict:
             rule_ok = False
     chk("rejection_rules", rule_ok, "stale/future/untrusted evidence handled by the stated rules")
 
+    chk("evidence_log_lr", all(abs(r["log_lr"] - llr(r["se"], r["sp"], r["fired"])) < TOL for r in pkg["evidence"]
+                               if r.get("log_lr") is not None and r["state"] in ("used", "fetched_unused")),
+        "each record's stated log likelihood ratio equals the one recomputed from its Se, Sp and fired flag")
+    chk("selected_method_is_policy", pkg["selected_method"] == pkg["policy"]["default_method"],
+        f"policy selects {pkg['policy']['default_method']}")
     logs_a = [llr(r["se"], r["sp"], r["fired"]) for r in live]
     p_a = post(case["prior"], logs_a)
     chk("method_A", abs(p_a - pkg["methods"]["A"]["p"]) < TOL, f"recomputed {p_a:.6f}")
@@ -151,13 +181,13 @@ def replay(pkg: dict) -> dict:
     chk("used_set", kept == claimed_used, "set of evidence marked as used")
 
     live_items = [dict(se_a=r["se_a"], se_b=r["se_b"], sp_a=r["sp_a"], sp_b=r["sp_b"], fired=r["fired"]) for r in live]
-    p_b = _check_sampled("method_B", pkg["methods"]["B"], case["prior"], live_items, chk)
+    p_b = _check_sampled("method_B", pkg["methods"]["B"], case["case_id"], case["prior"], live_items, chk)
     kept_items = [dict(se_a=r["se_a"], se_b=r["se_b"], sp_a=r["sp_a"], sp_b=r["sp_b"], fired=r["fired"])
                   for lin in sorted(best_by_lineage) for r in live if r["source_id"] == best_by_lineage[lin][0]]
-    _check_sampled("method_C", pkg["methods"]["C"], case["prior"], kept_items, chk, mean_key="sampled_mean")
+    _check_sampled("method_C", pkg["methods"]["C"], case["case_id"], case["prior"], kept_items, chk, mean_key="sampled_mean")
 
     sel = pkg["selected_method"]
-    p_b_used = p_b if p_b is not None else pkg["methods"]["B"]["p"]      # legacy packages only
+    p_b_used = p_b if p_b is not None else float("nan")      # the failed check above already marks the package invalid
     p_sel = {"A": p_a, "C": p_c, "B": p_b_used}[sel]
     chk("selected_probability", abs(p_sel - pkg["p"]) < TOL)
     cost_act, c = best(pkg["p"], case["amount"], pkg["policy"])

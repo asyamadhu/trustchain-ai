@@ -8,9 +8,11 @@ from trustchain.runtime import System
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin")
+    monkeypatch.setenv("ALLOW_CLIENT_INPUTS", "1")
     state.replace(System(key_path=str(tmp_path / "k"), checkpoint_dir=str(tmp_path / "cp"), samples=100))
-    yield TestClient(create_app())
+    yield TestClient(create_app(), headers={"X-Admin-Token": "test-admin"})
     state.replace(None)  # type: ignore[arg-type]
     state.system = None
 
@@ -88,3 +90,39 @@ def test_concurrent_api_posts_give_one_200_and_the_rest_409(client):
     assert codes == [200] + [409] * 7
     assert client.post("/api/decide", json=dict(body, case_id=" API-RACE ")).status_code == 409
     assert client.post("/api/decide", json=dict(body, case_id="a b")).status_code == 422
+
+
+def test_write_endpoints_refuse_callers_without_the_admin_token(client):
+    anon = TestClient(create_app())                       # no header
+    body = {"case_id": "z1", "amount": 10, "evidence": []}
+    for path, kw in (("/api/decide", {"json": body}), ("/api/outcomes", {"json": {"case_id": "z1", "label": 1,
+                     "reviewer": "r"}}), ("/api/learn", {}), ("/api/rollback", {}), ("/api/checkpoint", {})):
+        assert anon.post(path, **kw).status_code == 403, path
+    wrong = TestClient(create_app(), headers={"X-Admin-Token": "nope"})
+    assert wrong.post("/api/decide", json=body).status_code == 403
+    assert anon.get("/api/health").status_code == 200 and anon.get("/api/sources").status_code == 200
+
+
+def test_without_a_token_only_direct_loopback_is_allowed(client, monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN")
+    body = {"case_id": "lb1", "amount": 10, "evidence": []}
+    remote = TestClient(create_app())                                    # client host is "testclient"
+    assert remote.post("/api/decide", json=body).status_code == 403
+    local = TestClient(create_app(), client=("127.0.0.1", 5000))
+    assert local.post("/api/decide", json=body).status_code == 200
+    proxied = TestClient(create_app(), client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "8.8.8.8"})
+    assert proxied.post("/api/decide", json=dict(body, case_id="lb2")).status_code == 403
+
+
+def test_client_clock_and_prior_are_ignored_unless_enabled(client, monkeypatch):
+    monkeypatch.delenv("ALLOW_CLIENT_INPUTS")
+    r = decide(client, cid="clk1", now=5.0, prior=0.9)
+    pkg = r.json()["package"]
+    assert pkg["decided_at"] > 1e9 and pkg["case"]["prior"] != 0.9
+
+
+def test_demo_load_is_rate_limited(client):
+    anon = TestClient(create_app())
+    codes = [anon.post("/api/demo/load", params={"scenario": "baseline_clean", "n": 100}).status_code for _ in range(8)]
+    assert 429 in codes
+    assert anon.post("/api/demo/load", params={"scenario": "baseline_clean", "n": 100, "wait": True}).status_code in (403, 429)

@@ -25,7 +25,7 @@ make experiments               # writes experiments/results/results_table.md  (a
 | `trustchain/audit` | hash chain, Merkle roots, ed25519-signed checkpoints |
 | `trustchain/ledger` | outcome states, audit sampling, propensities, label validation |
 | `trustchain/probes` | known-answer probes, per-source health, trust circuit breaker |
-| `trustchain/learning` | source-health learning, update gate, decision diff, shadow arm, snapshots, conformal |
+| `trustchain/learning` | source-health learning, update gate, decision diff, snapshots, calibration report |
 | `trustchain/attribution` | counterfactual failure attribution |
 | `trustchain/sim` | simulator with planted faults (the ground truth for evaluation) |
 | `trustchain/runtime.py` | wires everything together |

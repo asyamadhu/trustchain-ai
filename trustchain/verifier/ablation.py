@@ -1,7 +1,7 @@
 """Ablation: remove each used evidence item and see what changes."""
 from __future__ import annotations
 
-from trustchain.verifier.replay import best, llr, post
+from trustchain.verifier.replay import final_action, llr, post
 
 
 def ablate(pkg: dict) -> dict:
@@ -12,7 +12,7 @@ def ablate(pkg: dict) -> dict:
     for drop in used:
         rest = [llr(r["se"], r["sp"], r["fired"]) for r in used if r["source_id"] != drop["source_id"]]
         p = post(case["prior"], rest)
-        a, _ = best(p, case["amount"], policy)
+        a, _, _ = final_action(p, case["amount"], policy, rest)
         rows.append({"removed": drop["source_id"], "p_without": p, "delta_p": base_p - p,
                      "action_without": a, "flips_action": a != base_a})
     rows.sort(key=lambda r: -abs(r["delta_p"]))

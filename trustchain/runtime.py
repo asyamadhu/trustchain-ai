@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import copy
+import os
 import sqlite3
 from typing import Callable, Optional
 
 import numpy as np
 
 from trustchain.audit.checkpoints import Signer, make_checkpoint, save_checkpoint, verify_against_chain, load_checkpoints
+from trustchain.audit.canonical import canonical_hash
 from trustchain.audit.hash_chain import HashChain
 from trustchain.core.errors import DuplicateCase
 from trustchain.core.config import Settings, load_default, load_policy, load_sources
@@ -59,7 +61,9 @@ class System:
         self.listeners: list[Callable[[dict], None]] = []
         active = self.snapshots.active_version()
         if active is None:
-            self.snapshots.save(self.registry.snapshot_params(), 0.0, "initial priors")
+            v0 = self.snapshots.save(self.registry.snapshot_params(), 0.0, "initial priors")
+            self.chain.append("snapshot", {"version": v0, "params_hash": canonical_hash(self.registry.snapshot_params()),
+                                           "note": "initial priors"}, 0.0)
         else:
             self.registry.load_params(self.snapshots.get(active))   # resume from the last accepted parameters
 
@@ -87,7 +91,8 @@ class System:
             raise DuplicateCase(f"case_id {case.case_id!r} already has a decision")
         pkg = decide(case, evidence, self.registry, self.policy, now, unavailable=self.unavailable,
                      calibration=self.calibration, samples=self.samples,
-                     tolerance_s=self.cfg.get("tolerance_s", 1.0))
+                     tolerance_s=self.cfg.get("tolerance_s", 1.0),
+                     context={"snapshot_version": self.snapshots.active_version()})
         audited, prop = audit_decision(case.case_id, pkg["action"], pkg["p"], self.cfg["audit"], self.settings.seed)
         audit = {"audited": audited, "observation_propensity": prop}
         fired = {r["source_id"]: r["fired"] for r in pkg["evidence"]
@@ -162,6 +167,8 @@ class System:
         if gate.accepted:
             self.registry.params = {k_: v.model_copy() for k_, v in candidate.items()}
             v = self.snapshots.save(self.registry.snapshot_params(), now, "accepted update")
+            self.chain.append("snapshot", {"version": v, "params_hash": canonical_hash(self.registry.snapshot_params()),
+                                           "note": "accepted update"}, now)
             result["snapshot"] = v
         self.chain.append("learning", result, now)
         self.emit({"type": "learning", "accepted": gate.accepted, "reasons": gate.reasons})
@@ -184,8 +191,14 @@ class System:
     def integrity(self) -> dict:
         v = self.chain.verify()
         cps = []
+        # Verify against a key that does not come from the checkpoint file: CHECKPOINT_PUBKEY (set in the
+        # environment or published elsewhere) or, failing that, this process's own signing key. A checkpoint
+        # that carries its own public key proves nothing, because anyone can sign with a key of their choosing.
+        pinned = os.environ.get("CHECKPOINT_PUBKEY") or (self.signer.public_hex if self.signer else None)
         for cp in load_checkpoints(self.checkpoint_dir):
-            ok, why = verify_against_chain(cp, self.chain)
+            ok, why = verify_against_chain(cp, self.chain, pinned)
+            if not pinned:
+                why += " (UNPINNED: signature checked against the key inside the checkpoint)"
             cps.append({"seq": cp["seq"], "ok": ok, "detail": why})
         return {"chain_ok": v.ok, "entries": v.entries, "message": v.message, "first_bad_seq": v.first_bad_seq,
-                "checkpoints": cps}
+                "checkpoints": cps, "key_pinned": bool(pinned), "pinned_public_key": pinned}

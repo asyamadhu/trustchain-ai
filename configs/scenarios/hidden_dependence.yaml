@@ -1,0 +1,11 @@
+name: hidden_dependence
+description: "device_risk and velocity_graph (different declared lineages) secretly share an upstream and agree 80% of the time. Nothing else is wrong."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 31
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+hidden_corr:
+  - {a: device_risk, b: velocity_graph, rho: 0.8}
+faults: []

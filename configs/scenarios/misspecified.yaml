@@ -1,0 +1,17 @@
+name: misspecified
+description: "The engine's priors are wrong: true Se/Sp differ, probes are optimistic, 30% of allowed fraud is never reported, and two sources in different lineages secretly copy each other. No fault is planted."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 21
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+true_params:
+  device_risk: {se: 0.55, sp: 0.93}
+  consortium_alert: {se: 0.75, sp: 0.97}
+  bureau_flag: {se: 0.75, sp: 0.85}
+hidden_corr:
+  - {a: device_risk, b: bureau_flag, rho: 0.7}
+underreport: 0.3
+probe_shift: {se: 0.10, sp: 0.02}
+faults: []

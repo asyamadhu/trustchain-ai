@@ -60,16 +60,32 @@ def test_other_numpy_version_uses_a_monte_carlo_band(registry, policy):
     assert "method_B_interval" in failed(replay(rehash(p)))
 
 
-def test_legacy_package_without_sampling_fields_is_flagged_not_crashed(registry, policy):
+def test_package_without_sampling_fields_is_invalid_fail_closed(registry, policy):
     p = copy.deepcopy(make(registry, policy, "A"))
     for k in ("n_samples", "seed", "numpy"):
         p["methods"]["B"].pop(k)
         p["methods"]["C"].pop(k)
     r = replay(rehash(p))
-    assert r["ok"] and any("legacy" in c["detail"] for c in r["checks"])
+    assert not r["ok"] and "method_B_interval" in failed(r)
 
 
 def test_numpy_stream_is_deterministic_for_the_same_seed():
     a = np.random.default_rng(5).beta(2, 3, 5)
     b = np.random.default_rng(5).beta(2, 3, 5)
     assert (a == b).all()
+
+
+def test_deleting_the_sampling_fields_does_not_bypass_the_check(registry, policy):
+    p = copy.deepcopy(make(registry, policy, "B"))
+    p["methods"]["B"]["p"] = 0.0005
+    p["p"] = 0.0005
+    for k in ("n_samples", "seed", "numpy"):
+        p["methods"]["B"].pop(k)
+    assert "method_B_interval" in failed(replay(rehash(p)))
+
+
+def test_sample_count_is_bounded(registry, policy):
+    for n in (1, 10**9, True, "300"):
+        p = copy.deepcopy(make(registry, policy, "C"))
+        p["methods"]["C"]["n_samples"] = n
+        assert "method_C_interval" in failed(replay(rehash(p))), n

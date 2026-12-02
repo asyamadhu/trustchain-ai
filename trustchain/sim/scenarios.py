@@ -20,6 +20,11 @@ class Scenario:
     faults: list[Fault] = field(default_factory=list)
     label_overrides: dict = field(default_factory=dict)
     feedback_attack: dict = field(default_factory=dict)
+    # Misspecification knobs: the engine's priors are NOT the world's truth when these are set.
+    true_params: dict = field(default_factory=dict)      # {source: {se, sp}} true behaviour, differs from sources.yaml priors
+    hidden_corr: list = field(default_factory=list)      # [{a, b, rho}] undeclared correlation across lineages
+    underreport: float = 0.0                             # P(a fraud on an allowed case is labelled legit)
+    probe_shift: dict = field(default_factory=dict)      # {se, sp} added to probe answers: probes not like live traffic
 
 
 def load_scenario(path: str | Path) -> Scenario:
@@ -30,4 +35,6 @@ def load_scenario(path: str | Path) -> Scenario:
         seed=int(d.get("seed", 1)), rho=float(d.get("rho", 0.85)),
         faults=[from_dict(f) for f in d.get("faults", [])],
         label_overrides=d.get("labels", {}), feedback_attack=d.get("feedback_attack", {}),
+        true_params=d.get("true_params", {}), hidden_corr=d.get("hidden_corr", []),
+        underreport=float(d.get("underreport", 0.0)), probe_shift=d.get("probe_shift", {}),
     )

@@ -1,0 +1,10 @@
+name: threshold_fault
+description: "device_risk specificity slips just below its contract floor (0.80 -> 0.70): a mild fault, close to the trip threshold."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 41
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+faults:
+  - {type: silent_wrong, target: device_risk, start: 345600, end: 691200, sp: 0.70}
