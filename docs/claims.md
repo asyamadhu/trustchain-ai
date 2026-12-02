@@ -27,3 +27,4 @@ All evidence below is from a simulator whose assumptions match the engine's. Ben
 | 20 | Prior model replay (verifier recomputes the prior from features) | not built | | The prior is taken from the package |
 | 21 | Witnessed append-only checkpoints, Merkle consistency proofs | not built | | Merkle roots are computed per checkpoint only |
 | 22 | Works on real fraud data | not built | | All data is synthetic |
+| 23 | Probes catch an adversary that recognises them | **not supported (known limit)** | `test_probe_aware_adversary.py`; `experiments/results/probe_aware.md` (5 seeds) | Naive silent fault: caught 5/5, median 1.5 h. If the source answers probes honestly even half the time (h=0.5), 0/5 are caught. In this scenario the undetected fault barely lowers fraud recall (0.93 vs 0.94), because other sources compensate. Defences not built: probes indistinguishable from live traffic (canary transactions), label-based detection |

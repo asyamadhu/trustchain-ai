@@ -83,6 +83,9 @@ class SimWorld:
         if not self.is_available(sid, t) or self.is_stale(sid, t):
             return None
         se, sp = self.effective(sid, t)
+        f = self._fault("silent_wrong", sid, t)
+        if f and f.probe_honest > 0 and rng.random() < f.probe_honest:
+            se, sp = self.true[sid]                       # adversary recognised the probe and answers honestly
         lineage = self.specs[sid].lineage
         if self._fault("shared_upstream", lineage, t):
             se, sp = self._upstream_params(lineage, t)

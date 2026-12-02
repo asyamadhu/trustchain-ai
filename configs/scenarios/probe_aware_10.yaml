@@ -1,0 +1,10 @@
+name: probe_aware_10
+description: "device_risk degrades on live traffic but answers known-answer probes honestly with probability 1.0 (probe-aware adversary)."
+n_cases: 4000
+duration_s: 864000
+base_rate: 0.04
+seed: 7
+rho: 0.85
+labels: {fast_horizon_s: 3600, slow_horizon_s: 172800}
+faults:
+  - {type: silent_wrong, target: device_risk, start: 345600, end: 691200, se: 0.10, probe_honest: 1.0}

@@ -13,6 +13,7 @@ class Fault:
     end: float
     se: Optional[float] = None
     sp: Optional[float] = None
+    probe_honest: float = 0.0   # P(a probe is recognised and answered with the UNFAULTED behaviour): probe-aware adversary
 
     def active(self, t: float) -> bool:
         return self.start <= t < self.end
@@ -20,4 +21,4 @@ class Fault:
 
 def from_dict(d: dict) -> Fault:
     return Fault(type=d["type"], target=d["target"], start=float(d["start"]), end=float(d["end"]),
-                 se=d.get("se"), sp=d.get("sp"))
+                 se=d.get("se"), sp=d.get("sp"), probe_honest=float(d.get("probe_honest", 0.0)))
