@@ -13,6 +13,7 @@ from trustchain.api.deps import get_system, state
 from trustchain.api.websocket import hub
 from trustchain.attribution.reports import render
 from trustchain.attribution.search import attribute
+from trustchain.core.errors import DuplicateCase
 from trustchain.core.schemas import Case
 from trustchain.evidence.ingestion import ingest
 from trustchain.learning.decision_diff import decision_diff, with_params
@@ -73,9 +74,13 @@ def decide_route(req: DecideRequest):
     if req.stream not in ("fast", "slow"):
         raise HTTPException(422, "stream must be 'fast' or 'slow'")
     try:
-        pkg = s.decide_case(Case(case_id=req.case_id, amount=req.amount, prior=prior, created_at=now), evs, now, req.stream)
-    except Exception as e:  # noqa: BLE001 - surface duplicate-id etc. cleanly
-        raise HTTPException(409, f"could not record decision: {e}") from e
+        case = Case(case_id=req.case_id, amount=req.amount, prior=prior, created_at=now)
+    except ValueError as e:                       # includes pydantic's ValidationError
+        raise HTTPException(422, str(e)) from e
+    try:
+        pkg = s.decide_case(case, evs, now, req.stream)
+    except DuplicateCase as e:
+        raise HTTPException(409, str(e)) from e
     return {"package": pkg, "audit": s.audits[pkg["package_id"]], "ingest_problems": problems}
 
 

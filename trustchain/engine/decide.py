@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 from typing import Iterable, Optional
 
+import numpy as np
+
 from trustchain.audit.canonical import canonical_hash
 from trustchain.core.registry import Registry
 from trustchain.core.schemas import Case, Evidence, EvidenceState, Policy, TrustState
@@ -83,8 +85,10 @@ def decide(case: Case, evidence: list[Evidence], registry: Registry, policy: Pol
     c_mean, c_lo, c_hi = sampled_interval(prior, kept, case_seed(case.case_id), samples)
     methods = {
         "A": {"p": p_a},
-        "B": {"p": b_mean, "lo": b_lo, "hi": b_hi},
-        "C": {"p": p_c, "lo": c_lo, "hi": c_hi, "sampled_mean": c_mean},
+        "B": {"p": b_mean, "lo": b_lo, "hi": b_hi, "n_samples": samples, "seed": case_seed(case.case_id),
+              "numpy": np.__version__},
+        "C": {"p": p_c, "lo": c_lo, "hi": c_hi, "sampled_mean": c_mean, "n_samples": samples,
+              "seed": case_seed(case.case_id), "numpy": np.__version__},
     }
     selected = policy.default_method
     p = methods[selected]["p"]

@@ -43,3 +43,24 @@ for the M2 benchmark, not something to assume.
 `decide_case` raises `DuplicateCase` for a repeated case_id and the ledger uses a plain INSERT, so a replayed id can
 no longer overwrite a stored label (the API returns 409).
 
+## Fix 5. The verifier now recomputes method B and the C interval (review issue 1)
+Before, the verifier recomputed A and C's point estimate but took method B's probability from the package, so a
+forged B (with the hash recomputed) passed. The package now records `n_samples`, `seed` (from the case id) and the
+numpy version for B and C. The verifier re-draws the Beta samples itself and checks mean, 5th and 95th percentile.
+- Same numpy version: exact match (1e-9). Different version: the random stream may differ, so it accepts a
+  Monte Carlo band (6 sigma of the difference of two means) and nothing wider.
+- Packages written before this change have no sampling fields; they are marked "legacy, not re-checked", not failed.
+- Remaining limits: the verifier still uses numpy's generator, so "independent" means independent code, not an
+  independent random library. It also still proves the package is self-consistent, not that the inputs were true.
+  The parameter snapshot, trust state and code version are not yet committed to (milestone M3).
+
+## Fix 6. Duplicate-case hardening (review issue 2)
+- The duplicate check now runs inside the database transaction, which holds the database lock, so check and write
+  are atomic in-process. A second process that still collides hits the primary key; the `IntegrityError` is
+  converted to `DuplicateCase` and the chain append rolls back.
+- The API returns 409 only for `DuplicateCase`, 422 for a malformed case id, and lets real bugs surface as 500s
+  (before, every exception was reported as 409).
+- Case ids are canonicalised: Unicode NFKC, trimmed, case-folded; internal whitespace and control characters are
+  refused. `Case-1`, ` CASE-1 ` and full-width spellings are one case. Labels are canonicalised the same way.
+- Tests: 12 threads race one id (exactly one decision, valid chain); 8 concurrent API posts give one 200 and seven
+  409s; a simulated lost race rolls back cleanly.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import sqlite3
 from typing import Callable, Optional
 
 import numpy as np
@@ -12,7 +13,7 @@ from trustchain.core.errors import DuplicateCase
 from trustchain.core.config import Settings, load_default, load_policy, load_sources
 from trustchain.core.db import Database
 from trustchain.core.registry import Registry
-from trustchain.core.schemas import Case, Evidence, Policy, SourceSpec
+from trustchain.core.schemas import Case, canonical_case_id, Evidence, Policy, SourceSpec
 from trustchain.engine.decide import decide
 from trustchain.learning.calibration import calibration_report
 from trustchain.learning.snapshots import SnapshotStore
@@ -82,7 +83,7 @@ class System:
                 pass
 
     def decide_case(self, case: Case, evidence: list[Evidence], now: float, stream: str = "slow") -> dict:
-        if self.ledger.get(case.case_id) is not None:
+        if self.ledger.get(case.case_id) is not None:      # cheap early exit; the real guard is inside the transaction
             raise DuplicateCase(f"case_id {case.case_id!r} already has a decision")
         pkg = decide(case, evidence, self.registry, self.policy, now, unavailable=self.unavailable,
                      calibration=self.calibration, samples=self.samples,
@@ -91,10 +92,15 @@ class System:
         audit = {"audited": audited, "observation_propensity": prop}
         fired = {r["source_id"]: r["fired"] for r in pkg["evidence"]
                  if r["state"] in ("used", "fetched_unused") and r["reason"] != "superseded"}
-        with self.db.transaction():
-            self.chain.append("decision", {"package": pkg, "audit": audit}, now)
-            self.ledger.record_decision(case.case_id, pkg["action"], pkg["p"], case.amount, now, stream, prop,
-                                        audited, {"prior": case.prior, "fired": fired})
+        try:
+            with self.db.transaction():      # the DB lock is held for the whole block: check + write are atomic
+                if self.ledger.get(case.case_id) is not None:
+                    raise DuplicateCase(f"case_id {case.case_id!r} already has a decision")
+                self.chain.append("decision", {"package": pkg, "audit": audit}, now)
+                self.ledger.record_decision(case.case_id, pkg["action"], pkg["p"], case.amount, now, stream, prop,
+                                            audited, {"prior": case.prior, "fired": fired})
+        except sqlite3.IntegrityError as e:  # another process won the race; the transaction rolled back
+            raise DuplicateCase(f"case_id {case.case_id!r} already has a decision") from e
         self.packages[pkg["package_id"]] = pkg
         self.audits[pkg["package_id"]] = audit
         self.emit({"type": "decision", "case_id": case.case_id, "action": pkg["action"], "p": pkg["p"], "t": now})
@@ -102,6 +108,10 @@ class System:
 
     # ---------------- labels ----------------
     def submit_label(self, case_id: str, label: int, reviewer: str, ts: float) -> tuple[str, str]:
+        try:
+            case_id = canonical_case_id(case_id)
+        except ValueError:
+            return "rejected", "invalid_case_id"
         with self.db.transaction():
             status, reason = self.validator.submit(case_id, label, reviewer, ts)
             if status == "accepted":

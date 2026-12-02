@@ -9,6 +9,8 @@ import hashlib
 import json
 import math
 
+import numpy as np
+
 TOL = 1e-9
 EPS = 1e-6
 ORDER = ["ALLOW", "STEP_UP", "HOLD", "ESCALATE"]
@@ -54,6 +56,40 @@ def guarded(action, mass, weight, g):
     if active and ORDER.index(action) < ORDER.index(g["min_action"]):
         return g["min_action"], True
     return action, False
+
+
+def sample_interval(prior, items, seed, n, lo=5.0, hi=95.0):
+    """Independent re-implementation of the Beta-sampled posterior (method B/C). items: dicts with
+    se_a, se_b, sp_a, sp_b, fired. Returns (mean, lo, hi, sd). Same recipe as the engine's documented one:
+    one seeded generator, per item draw Se then Sp, clip, add the log likelihood ratio."""
+    if not items:
+        return prior, prior, prior, 0.0
+    rng = np.random.default_rng(seed)
+    pr = _c(prior)
+    total = np.full(n, math.log(pr / (1 - pr)))
+    for it in items:
+        se = np.clip(rng.beta(it["se_a"], it["se_b"], n), EPS, 1 - EPS)
+        sp = np.clip(rng.beta(it["sp_a"], it["sp_b"], n), EPS, 1 - EPS)
+        total += np.log(se / (1 - sp)) if it["fired"] else np.log((1 - se) / sp)
+    p = 1.0 / (1.0 + np.exp(-total))
+    return float(p.mean()), float(np.percentile(p, lo)), float(np.percentile(p, hi)), float(p.std())
+
+
+def _check_sampled(name, claim, prior, items, chk, mean_key="p"):
+    """Recompute method B or C. Exact match is required on the same numpy version. On a different version
+    the random stream may differ, so fall back to a Monte Carlo band (6 sigma of the difference of two means)."""
+    if "n_samples" not in claim:
+        chk(name + "_interval", True, "legacy package: sampling parameters not recorded, not re-checked")
+        return None
+    n = int(claim["n_samples"])
+    m, lo, hi, sd = sample_interval(prior, items, claim["seed"], n)
+    same = claim.get("numpy") == np.__version__
+    tol = 1e-9 if same else max(1e-9, 6.0 * math.sqrt(2.0) * sd / math.sqrt(n))
+    ok = (abs(m - claim[mean_key]) <= tol and abs(lo - claim["lo"]) <= max(tol, 1e-9) * (1 if same else 3)
+          and abs(hi - claim["hi"]) <= max(tol, 1e-9) * (1 if same else 3))
+    chk(name + "_interval", ok, f"recomputed p={m:.6f} [{lo:.6f}, {hi:.6f}] "
+        f"({'exact' if same else 'MC band'}; numpy {np.__version__})")
+    return m
 
 
 def _expected_state(rec, decided_at, tol=1.0):
@@ -114,15 +150,23 @@ def replay(pkg: dict) -> dict:
     claimed_used = {r["source_id"] for r in pkg["evidence"] if r["state"] == "used"}
     chk("used_set", kept == claimed_used, "set of evidence marked as used")
 
+    live_items = [dict(se_a=r["se_a"], se_b=r["se_b"], sp_a=r["sp_a"], sp_b=r["sp_b"], fired=r["fired"]) for r in live]
+    p_b = _check_sampled("method_B", pkg["methods"]["B"], case["prior"], live_items, chk)
+    kept_items = [dict(se_a=r["se_a"], se_b=r["se_b"], sp_a=r["sp_a"], sp_b=r["sp_b"], fired=r["fired"])
+                  for lin in sorted(best_by_lineage) for r in live if r["source_id"] == best_by_lineage[lin][0]]
+    _check_sampled("method_C", pkg["methods"]["C"], case["prior"], kept_items, chk, mean_key="sampled_mean")
+
     sel = pkg["selected_method"]
-    p_sel = {"A": p_a, "C": p_c, "B": pkg["methods"]["B"]["p"]}[sel]
+    p_b_used = p_b if p_b is not None else pkg["methods"]["B"]["p"]      # legacy packages only
+    p_sel = {"A": p_a, "C": p_c, "B": p_b_used}[sel]
     chk("selected_probability", abs(p_sel - pkg["p"]) < TOL)
     cost_act, c = best(pkg["p"], case["amount"], pkg["policy"])
     logs_k = [v for _, v in best_by_lineage.values()]
     pos = sum(v for v in logs_k if v > 0)
     neg = -sum(v for v in logs_k if v < 0)
     mass = 2.0 * min(pos, neg) / (pos + neg) if pos + neg > 0 else 0.0
-    chk("conflict_mass", abs(mass - pkg["conflict"]["mass"]) < TOL and abs(pos + neg - pkg["conflict"]["weight"]) < TOL,
+    cw = pkg["conflict"].get("weight")          # v1 packages predate the weight field
+    chk("conflict_mass", abs(mass - pkg["conflict"]["mass"]) < TOL and (cw is None or abs(pos + neg - cw) < TOL),
         f"recomputed mass {mass:.6f}")
     act, triggered = guarded(cost_act, mass, pos + neg, pkg["policy"].get("conflict_guard"))
     g = pkg.get("guard", {})

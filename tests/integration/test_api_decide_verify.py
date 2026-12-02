@@ -77,3 +77,14 @@ def test_demo_load_runs_in_background_and_reports_status(client):
             break
         time.sleep(0.5)
     assert st["status"] == "done" and st["result"]["loaded"] == "baseline_clean"
+
+
+def test_concurrent_api_posts_give_one_200_and_the_rest_409(client):
+    from concurrent.futures import ThreadPoolExecutor
+    body = {"case_id": "api-race", "amount": 300, "now": 1000.0,
+            "evidence": [{"source_id": "consortium_alert", "raw": 0.9, "observed_at": 990.0}]}
+    with ThreadPoolExecutor(8) as ex:
+        codes = sorted(ex.map(lambda _: client.post("/api/decide", json=body).status_code, range(8)))
+    assert codes == [200] + [409] * 7
+    assert client.post("/api/decide", json=dict(body, case_id=" API-RACE ")).status_code == 409
+    assert client.post("/api/decide", json=dict(body, case_id="a b")).status_code == 422

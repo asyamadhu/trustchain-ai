@@ -1,10 +1,11 @@
 """Typed records shared across the system."""
 from __future__ import annotations
 
+import unicodedata
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Action(str, Enum):
@@ -74,12 +75,31 @@ class Evidence(BaseModel):
     raw_hash: str = ""
 
 
+def canonical_case_id(raw: str) -> str:
+    """One spelling per case: Unicode NFKC, trimmed, case-folded. 'Case-1', ' case-1 ' and 'CASE-1' are the
+    same case, so a replay cannot dodge the one-decision-per-case rule by changing spelling.
+    Internal whitespace and control characters are refused rather than silently repaired."""
+    if not isinstance(raw, str):
+        raise ValueError("case_id must be a string")
+    cid = unicodedata.normalize("NFKC", raw).strip().casefold()
+    if not cid or len(cid) > 120:
+        raise ValueError("case_id must be 1-120 characters after trimming")
+    if any(ch.isspace() or unicodedata.category(ch).startswith("C") for ch in cid):
+        raise ValueError("case_id must not contain whitespace or control characters")
+    return cid
+
+
 class Case(BaseModel):
     case_id: str
     amount: float = Field(ge=0)
     prior: float = Field(gt=0, lt=1)
     created_at: float = 0.0
     features: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("case_id")
+    @classmethod
+    def _canonical(cls, v: str) -> str:
+        return canonical_case_id(v)
 
 
 class Policy(BaseModel):
