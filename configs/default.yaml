@@ -35,3 +35,5 @@ gate:
   max_logloss_regression: 0.002
   max_cost_regression: 0.0
   min_replay_cases: 30
+release_gate:
+  verify: true             # replay every decision with the independent verifier before release; a failure becomes HOLD

@@ -27,6 +27,8 @@ from trustchain.ledger.label_validation import LabelValidator
 from trustchain.ledger.outcomes import OutcomeLedger
 from trustchain.probes.breaker import Breaker
 from trustchain.probes.health import ProbeHealth
+from trustchain.selfcheck import metamorphic
+from trustchain.verifier.replay import replay
 from trustchain.probes.label_health import LabelHealth
 from trustchain.ledger.propensity import ipw_weight
 from trustchain.probes.scheduler import ProbeScheduler
@@ -44,6 +46,9 @@ class System:
         self.specs = specs or load_sources()
         self.policy = policy or load_policy()
         self.samples = samples
+        if self.cfg.get("release_gate", {}).get("verify", True) and not 100 <= samples <= 20000:
+            raise ValueError(f"samples={samples} is outside the verifier's accepted range 100..20000; with the release gate on, "
+                             "every decision would fail verification and be held. Use more samples or set release_gate.verify: false")
         self.db = Database(db_path or ":memory:")
         self.chain = HashChain(self.db)
         self.registry = Registry(self.specs)
@@ -65,6 +70,9 @@ class System:
         self.packages: dict[str, dict] = {}
         self.audits: dict[str, dict] = {}
         self.listeners: list[Callable[[dict], None]] = []
+        self.meta = {"checked": 0, "failed": 0, "runs": 0, "failures": [], "last": []}
+        self._n_decisions = 0
+        self.gate_stats = {"checked": 0, "held": 0}
         active = self.snapshots.active_version()
         if active is None:
             v0 = self.snapshots.save(self.registry.snapshot_params(), 0.0, "initial priors")
@@ -99,8 +107,9 @@ class System:
                      calibration=self.calibration, samples=self.samples,
                      tolerance_s=self.cfg.get("tolerance_s", 1.0),
                      context={"snapshot_version": self.snapshots.active_version()})
-        audited, prop = audit_decision(case.case_id, pkg["action"], pkg["p"], self.cfg["audit"], self.settings.seed)
-        audit = {"audited": audited, "observation_propensity": prop}
+        release = self._release_gate(pkg)
+        audited, prop = audit_decision(case.case_id, release["action"], pkg["p"], self.cfg["audit"], self.settings.seed)
+        audit = {"audited": audited, "observation_propensity": prop, "release": release}
         fired = {r["source_id"]: r["fired"] for r in pkg["evidence"]
                  if r["state"] in ("used", "fetched_unused") and r["reason"] != "superseded"}
         try:
@@ -108,14 +117,58 @@ class System:
                 if self.ledger.get(case.case_id) is not None:
                     raise DuplicateCase(f"case_id {case.case_id!r} already has a decision")
                 self.chain.append("decision", {"package": pkg, "audit": audit}, now)
-                self.ledger.record_decision(case.case_id, pkg["action"], pkg["p"], case.amount, now, stream, prop,
+                self.ledger.record_decision(case.case_id, release["action"], pkg["p"], case.amount, now, stream, prop,
                                             audited, {"prior": case.prior, "fired": fired})
         except sqlite3.IntegrityError as e:  # another process won the race; the transaction rolled back
             raise DuplicateCase(f"case_id {case.case_id!r} already has a decision") from e
         self.packages[pkg["package_id"]] = pkg
         self.audits[pkg["package_id"]] = audit
-        self.emit({"type": "decision", "case_id": case.case_id, "action": pkg["action"], "p": pkg["p"], "t": now})
+        self._maybe_metamorphic(case, evidence, now, pkg)
+        if release["gated"]:
+            self.gate_stats["held"] += 1
+            self.emit({"type": "gate", "case_id": case.case_id, "failed": release["failed"], "t": now})
+        self.gate_stats["checked"] += 1
+        self.emit({"type": "decision", "case_id": case.case_id, "action": release["action"], "p": pkg["p"], "t": now})
         return pkg
+
+    def _release_gate(self, pkg: dict) -> dict:
+        """Self-verification before release: the independent replay must agree with the engine, or the case is held.
+
+        A failure means the engine and the verifier disagree, so one of them is wrong and the decision cannot be trusted.
+        The safe response is HOLD (review by a person). The original package is still recorded, unchanged, so the
+        disagreement can be investigated. The cost is availability: a broken engine holds every case until fixed."""
+        if not self.cfg.get("release_gate", {}).get("verify", True):
+            return {"verified": None, "gated": False, "action": pkg["action"], "failed": []}
+        try:
+            rep = replay(json.loads(json.dumps(pkg)))
+            failed = [c["name"] for c in rep["checks"] if not c["ok"]]
+            ok = bool(rep["ok"]) and not failed
+        except Exception as e:  # noqa: BLE001 - an unverifiable decision is not released
+            failed, ok = [f"verifier_error: {type(e).__name__}"], False
+        if ok:
+            return {"verified": True, "gated": False, "action": pkg["action"], "failed": []}
+        return {"verified": False, "gated": True, "action": "HOLD", "engine_action": pkg["action"], "failed": failed[:8]}
+
+    def _maybe_metamorphic(self, case: Case, evidence: list[Evidence], now: float, pkg: dict) -> None:
+        """Every `metamorphic.every`-th decision (0 = never) is re-run under changes that must not matter."""
+        every = int(self.cfg.get("metamorphic", {}).get("every", 0))
+        self._n_decisions += 1
+        if every <= 0 or self._n_decisions % every:
+            return
+        try:
+            res = metamorphic.run(case, evidence, self.registry, self.policy, now, pkg, unavailable=self.unavailable,
+                                  calibration=self.calibration, samples=self.samples, tolerance_s=self.cfg.get("tolerance_s", 1.0))
+        except Exception as e:  # noqa: BLE001 - a broken checker must not break decisions; it is reported
+            res = [{"name": "error", "label": "Self-check could not run", "ok": False, "detail": f"{type(e).__name__}: {e}"}]
+        m = self.meta
+        m["runs"] += 1
+        m["checked"] += len(res)
+        m["last"] = res
+        for r in res:
+            if not r["ok"]:
+                m["failed"] += 1
+                m["failures"] = (m["failures"] + [{"case_id": case.case_id, **r}])[-20:]
+                self.emit({"type": "invariant_violation", "case_id": case.case_id, "name": r["name"], "detail": r["detail"]})
 
     # ---------------- labels ----------------
     def submit_label(self, case_id: str, label: int, reviewer: str, ts: float) -> tuple[str, str]:

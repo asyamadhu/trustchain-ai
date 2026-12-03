@@ -17,6 +17,7 @@ from typing import Optional
 
 import numpy as np
 
+import trustchain.engine.decide as engine_decide
 from trustchain.audit.anchoring import check_anchors
 from trustchain.core.schemas import Case, Evidence
 from trustchain.runtime import System
@@ -47,6 +48,7 @@ class LiveSim:
         self.system = System(key_path=str(tmp / "key"), checkpoint_dir=str(tmp / "cp"), samples=100)
         self.system.cfg["labels"].update(fast_horizon_s=1800.0, slow_horizon_s=14400.0)   # labels arrive within a demo
         self.system.ledger.cfg = self.system.cfg
+        self.system.cfg["metamorphic"] = {"every": 5}      # re-run every 5th decision under changes that must not matter
         if on_event:
             self.system.listeners.append(on_event)
         self.rng = np.random.default_rng(seed)
@@ -76,6 +78,8 @@ class LiveSim:
         self.chain_status: dict = {"ok": True, "entries": 0, "first_bad_seq": None, "checked_at": 0.0}
         self.tampered: Optional[dict] = None
         self.capped = False
+        self._real_posterior = None
+        self._gate_logged = 0
         self.system.listeners.append(self._on_system_event)
 
     # ---------------- events ----------------
@@ -87,6 +91,11 @@ class LiveSim:
         if e.get("type") == "breaker":
             self.log("breaker", f"{e['source_id']}: {e['from']} to {e['to']}"
                      + (f" (P below contract {e['p_any_below']:.3f})" if e.get("p_any_below") is not None else ""))
+        elif e.get("type") == "gate":
+            self._gate_logged += 1
+            if self._gate_logged == 1 or self._gate_logged % 25 == 0:
+                self.log("gate", f"SELF-CHECK FAILED ({', '.join(e['failed'][:3])}). Decision held for review instead of released. "
+                         f"{self._gate_logged} held so far.")
         elif e.get("type") == "learning":
             self.log("learning", "parameter update " + ("accepted" if e.get("accepted") else "rejected by the gate"))
 
@@ -102,6 +111,7 @@ class LiveSim:
 
     def shutdown(self) -> None:
         self.stop_flag.set()
+        self.fix_bug()
 
     def set_speed(self, cps: float) -> None:
         self.cps = float(min(max(cps, 0.5), 25.0))
@@ -137,6 +147,34 @@ class LiveSim:
             if n:
                 self.log("fault", f"{n} fault{'s' if n != 1 else ''} cleared. The source is healthy again; the system has to notice.")
             return n
+
+    # ---------------- engine bug demo ----------------
+    def inject_bug(self) -> dict:
+        """Put a real defect in the decision code: the fusion step silently ignores its most informative source.
+        The engine's output is then inconsistent with the evidence it lists, which the independent verifier catches."""
+        with self.mu:
+            if self._real_posterior is not None:
+                return {"ok": False, "reason": "bug already injected"}
+            real = engine_decide.posterior
+            self._real_posterior = real
+
+            def buggy(prior, items):
+                if len(items) > 1:
+                    items = sorted(items, key=lambda i: -abs(i.llr))[1:]
+                return real(prior, items)
+            engine_decide.posterior = buggy
+            self._gate_logged = 0
+            self.log("bug", "BUG INJECTED into the decision code (fusion ignores its strongest source). The system is not told.")
+            return {"ok": True}
+
+    def fix_bug(self) -> dict:
+        with self.mu:
+            if self._real_posterior is None:
+                return {"ok": False, "reason": "no bug injected"}
+            engine_decide.posterior = self._real_posterior
+            self._real_posterior = None
+            self.log("bug", "Decision code fixed.")
+            return {"ok": True}
 
     # ---------------- tamper demo ----------------
     def tamper(self) -> dict:
@@ -219,7 +257,9 @@ class LiveSim:
         stream = pick_stream(self.rng)
         pkg = s.decide_case(Case(case_id=cid, amount=c["amount"], prior=self.scorer.predict(c["features"]), created_at=t), evs, t, stream)
         heapq.heappush(self.arrivals, (label_arrival(c["truth"], stream, t, s.cfg["labels"], self.rng), cid, c["truth"]))
-        blocked = pkg["action"] in ("HOLD", "ESCALATE")
+        rel = s.audits[pkg["package_id"]]["release"]
+        released = rel["action"]                                  # what actually happened (HOLD if the self-check failed)
+        blocked = released in ("HOLD", "ESCALATE")
         k = self.counts
         k["cases"] += 1
         k["fraud"] += c["truth"]
@@ -228,7 +268,7 @@ class LiveSim:
         k["legit_blocked"] += blocked and c["truth"] == 0
         k["fraud_allowed"] += (not blocked) and c["truth"] == 1
         used = [r["source_id"] for r in pkg["evidence"] if r["state"] == "used"]
-        self.decisions.append({"package_id": pkg["package_id"], "case_id": cid, "t": t, "action": pkg["action"], "p": pkg["p"],
+        self.decisions.append({"package_id": pkg["package_id"], "case_id": cid, "t": t, "action": released, "gated": rel["gated"], "p": pkg["p"],
                                "amount": c["amount"], "truth": c["truth"], "used": used,
                                "conflict": pkg["conflict"]["mass"], "fired": {x: v["fired"] for x, v in sig.items()}})
         if self.i % 15 == 0:                                   # the system audits itself on a sample of its own decisions
@@ -274,5 +314,6 @@ class LiveSim:
                     "history": [h for h in self.history if h["i"] > since], "hist_n": self.hist_n,
                     "chain": {**self.chain_status, "head_seq": seq, "head_hash": head[:16]},
                     "tampered": ({k: v for k, v in self.tampered.items() if k != "original"} if self.tampered else None),
-                    "selfcheck": dict(self.selfcheck),
+                    "selfcheck": dict(self.selfcheck), "gate": dict(s.gate_stats), "engine_bug": self._real_posterior is not None,
+                    "invariants": {k: s.meta[k] for k in ("runs", "checked", "failed", "last", "failures")},
                     "labels": s.ledger.counts()}

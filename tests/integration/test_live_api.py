@@ -42,3 +42,19 @@ def test_live_can_be_locked_behind_admin_token(client, monkeypatch):
     monkeypatch.setenv("LIVE_REQUIRES_ADMIN", "1")
     assert client.post("/api/live/start").status_code == 403
     assert client.post("/api/live/start", headers={"x-admin-token": "tok"}).status_code == 200
+
+
+def test_engine_bug_is_held_and_visible_in_the_api(client):
+    import trustchain.engine.decide as dec
+    client.post("/api/live/start?cps=25")
+    time.sleep(1.0)
+    assert client.post("/api/live/bug").json()["ok"]
+    time.sleep(2.0)
+    s = client.get("/api/live/state").json()
+    assert s["engine_bug"] and s["gate"]["held"] > 5
+    d = s["decisions"][0]
+    assert d["gated"] and d["action"] == "HOLD"
+    rel = client.get(f"/api/release/{d['package_id']}").json()
+    assert rel["gated"] and rel["engine_action"] in ("ALLOW", "STEP_UP", "HOLD", "ESCALATE")
+    assert client.post("/api/live/fixbug").json()["ok"]
+    assert dec.posterior.__name__ == "posterior"

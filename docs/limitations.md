@@ -10,3 +10,6 @@
 - **Hash chain and checkpoints show tampering, not truth.** They are only as strong as where checkpoints are published; keep them somewhere the operator cannot rewrite.
 - **Attribution searches singles and pairs among the top three sources.** A failure caused by a triple is reported as unidentified.
 - **Not production software:** no authentication, one process, SQLite.
+- **Failure attribution does not locate broken sources.** It explains which evidence a decision hinged on and favours the strongest sources. Scored against planted faults it was no better than chance at naming the broken one (`experiments/results/attribution.md`).
+- **The release gate fails closed.** If the engine or verifier is wrong, affected cases are held for a person (availability is traded for safety). It checks only what the verifier recomputes; the prior, confidence, value of information and source parameters are not re-derived.
+- **Sanity checks (metamorphic) are not a proof of correctness.** They test that input changes that should not matter do not matter, and that evidence toward fraud never lowers P(fraud).

@@ -20,7 +20,7 @@ def render(result: dict) -> dict:
         headline = "Failure found but no evidence source explains it within the search."
     else:
         first = next(iter(result["sources"].items()))
-        headline = f"Most likely cause: {first[0]} ({PHRASE[first[1]['label']]})."
+        headline = f"Decision hinged most on: {first[0]} ({PHRASE[first[1]['label']]})."
     lines = [f"{s}: {PHRASE[v['label']]}" for s, v in result.get("sources", {}).items() if v["label"] != "unidentified"]
     for pr in result.get("pairs", []):
         lines.append(f"pair {pr['sources'][0]} + {pr['sources'][1]}: {pr['kind']} repairs the decision")

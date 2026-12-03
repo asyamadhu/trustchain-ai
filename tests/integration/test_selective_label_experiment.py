@@ -17,7 +17,7 @@ def estimates(floor_rate, weighted):
     for seed in (1, 2, 3, 4):
         sc = load_scenario("configs/scenarios/baseline_clean.yaml")
         sc.n_cases, sc.seed = 4000, seed
-        s = System(samples=50)
+        s = System(samples=100)
         s.cfg["audit"]["floor_rate"] = floor_rate
         run_scenario(sc, system=s, use_learning=False, use_probes=False)
         out.append(estimate_se(s.ledger.matured(), "consortium_alert", weighted)["se_hat"])

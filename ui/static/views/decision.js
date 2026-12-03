@@ -22,7 +22,11 @@ export async function show(el, id) {
     r.source_id, badge(r.state.replaceAll('_', ' '), STATE_KIND[r.state]),
     r.voi ? (r.voi.fetch ? badge('yes, net +' + r.voi.net.toFixed(2), 'warn') : (r.voi.note || 'no')) : '—']}))) : h('p', {class: 'muted small'}, 'Every registered source was fetched.');
   const out = h('div', {id: 'verifyout'});
-  el.replaceChildren(
+  let rel = null;
+  try { rel = await api('/release/' + encodeURIComponent(id)); } catch (e) { /* older than this session's memory */ }
+  const gate = rel && rel.gated ? h('div', {class: 'tampered'}, h('b', {}, 'Held for review: the self-check failed before release. '),
+    h('span', {class: 'small'}, `The engine said ${rel.engine_action}, but the independent verifier disagreed (${rel.failed.join(', ')}), so the case was held instead.`)) : '';
+  el.replaceChildren(gate,
     h('div', {style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'},
       h('div', {}, h('span', {class: 'big'}, p.action), ' ', badge(prob(p.p, 2) + ' fraud', ACTION_KIND[p.action])),
       h('button', {class: 'primary', onclick: () => verify(out, id)}, 'Verify independently')),

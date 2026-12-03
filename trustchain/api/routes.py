@@ -94,7 +94,8 @@ def decide_route(req: DecideRequest):
 def packages(limit: int = 30):
     s = get_system()
     pk = list(s.packages.values())[-limit:][::-1]
-    return [{"package_id": p["package_id"], "case_id": p["case"]["case_id"], "action": p["action"], "p": p["p"],
+    return [{"package_id": p["package_id"], "case_id": p["case"]["case_id"],
+             "action": ((s.audits.get(p["package_id"]) or {}).get("release") or {}).get("action", p["action"]), "p": p["p"],
              "decided_at": p["decided_at"], "amount": p["case"]["amount"]} for p in pk]
 
 
@@ -104,6 +105,15 @@ def package(package_id: str):
     if p is None:
         raise HTTPException(404, "unknown package")
     return p
+
+
+@router.get("/release/{package_id}")
+def release(package_id: str):
+    """What was actually released for a decision: the engine's action, or HOLD if the self-check failed."""
+    a = get_system().audits.get(package_id)
+    if a is None:
+        raise HTTPException(404, "no release record for this package (older than this session's memory)")
+    return a["release"]
 
 
 @router.post("/verify/{package_id}")
@@ -396,3 +406,13 @@ def live_state(since: int = 0):
     if _live is None:
         return {"started": False}
     return {"started": True, **_live.state(since)}
+
+
+@router.post("/live/bug", dependencies=[Depends(live_guard)])
+def live_bug():
+    return _need_live().inject_bug()
+
+
+@router.post("/live/fixbug", dependencies=[Depends(live_guard)])
+def live_fixbug():
+    return _need_live().fix_bug()

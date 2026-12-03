@@ -5,7 +5,7 @@ import {chart} from '../charts.js';
 import {show as showDecision} from './decision.js';
 
 const SRC_COLORS = ['#1f6feb', '#c4281c', '#18794e', '#b25e09', '#8250df', '#0a8ea0'];
-const KIND_DOT = {fault: '#c4281c', breaker: '#b25e09', learning: '#8250df', tamper: '#c4281c', info: '#657080', error: '#c4281c'};
+const KIND_DOT = {gate: '#c4281c', bug: '#c4281c', fault: '#c4281c', breaker: '#b25e09', learning: '#8250df', tamper: '#c4281c', info: '#657080', error: '#c4281c'};
 const FAULT_HELP = {
   silent_wrong: 'The source keeps answering but quietly misses fraud. The hardest failure to notice.',
   false_alarm: 'The source starts flagging innocent customers.',
@@ -82,7 +82,11 @@ function build(root) {
       h('label', {}, 'Remaining ability (lower is worse)', h('div', {}, ui.sev, ' ', ui.sevLabel)),
       h('label', {class: 'check'}, ui.aware, ' Source recognises probes and answers them honestly (probe-aware adversary)')),
     ui.help,
-    h('div', {}, h('button', {class: 'danger', onclick: doInject}, 'Inject fault'), ' ', h('button', {onclick: async () => { await post('/live/clear'); poll(); }}, 'Clear all faults')));
+    h('div', {}, h('button', {class: 'danger', onclick: doInject}, 'Inject fault'), ' ', h('button', {onclick: async () => { await post('/live/clear'); poll(); }}, 'Clear all faults')),
+    h('hr'), h('h3', {}, 'Break the decision code itself'),
+    h('p', {class: 'muted small'}, 'A software bug, not a data fault: the fusion step starts ignoring its strongest source. The independent verifier disagrees with the engine, and every affected decision is held instead of released.'),
+    h('div', {}, h('button', {class: 'danger', onclick: async () => { await post('/live/bug'); poll(); }}, 'Inject a bug into the engine'), ' ',
+      h('button', {onclick: async () => { await post('/live/fixbug'); poll(); }}, 'Fix the bug')));
 
   ui.ticker = h('div', {class: 'ticker'});
   ui.detail = h('div', {}, h('p', {class: 'muted small'}, 'Click a decision to open its evidence and verify it independently.'));
@@ -166,7 +170,7 @@ function paintFlow() {
     arrow(), stage(3, 'Check conflict', 'Do the sources disagree?', last ? `conflict ${num(last.conflict, 2)}` : '…'),
     arrow(), stage(4, 'Decide', 'Pick the cheapest action', last ? last.action : '…', last ? 'act-' + last.action : ''),
     arrow(), stage(5, 'Record', 'Hash-link the decision to the audit chain', `${S.chain.head_seq} entries · ${S.chain.head_hash}…`),
-    arrow(), stage(6, 'Re-check', 'A separate verifier recomputes a sample', sc.checked ? `${sc.ok} of ${sc.checked} verified` : 'warming up', sc.failed ? 'warnflow' : ''));
+    arrow(), stage(6, 'Verify, then release', 'A separate verifier re-computes every decision first', S.gate ? `${S.gate.checked - S.gate.held} released · ${S.gate.held} held` : 'warming up', (S.gate && S.gate.held) || sc.failed ? 'warnflow' : ''));
 }
 
 function paintTiles() {
@@ -205,7 +209,7 @@ function paintTicker() {
     const right = blocked === (d.truth === 1);
     const isNew = !seen.has(d.package_id);
     return h('div', {class: 'tick' + (isNew ? ' new' : ''), onclick: () => { ui.sel = d.package_id; showDecision(ui.detail, d.package_id); }},
-      h('span', {class: 'muted small tt'}, clock(d.t)), badge(d.action, ACTION_KIND[d.action]), h('span', {class: 'tp'}, prob(d.p, 1)),
+      h('span', {class: 'muted small tt'}, clock(d.t)), badge(d.action, ACTION_KIND[d.action]), d.gated ? badge('held by self-check', 'bad') : '', h('span', {class: 'tp'}, prob(d.p, 1)),
       h('span', {class: 'muted small'}, '₹' + d.amount.toFixed(0)), h('span', {class: 'truth ' + (d.truth ? 'fr' : 'lg')}, d.truth ? 'fraud' : 'legit'),
       h('span', {class: right ? 'okmark' : 'badmark'}, right ? '✓' : '✗'));
   });
@@ -213,11 +217,23 @@ function paintTicker() {
   S.decisions.forEach(d => seen.add(d.package_id));
 }
 
+function invariantsBlock() {
+  const iv = S.invariants || {runs: 0, checked: 0, failed: 0, last: []};
+  return h('div', {class: 'small'},
+    h('p', {}, `Sanity checks: ${iv.checked - iv.failed} of ${iv.checked} passed `, iv.failed ? badge(iv.failed + ' FAILED', 'bad') : badge('all good', 'ok'),
+      h('span', {class: 'muted'}, `  (every 5th decision is re-run with changes that must not matter)`)),
+    h('ul', {class: 'inv'}, (iv.last || []).map(c => h('li', {}, c.ok ? '✓ ' : '✗ ', c.label, c.detail ? h('span', {class: 'muted'}, ' · ' + c.detail) : ''))));
+}
+
 function paintAudit() {
   const c = S.chain, sc = S.selfcheck, t = S.tampered;
   ui.audit.replaceChildren(
     h('p', {}, badge(c.ok ? 'chain intact' : 'TAMPERING DETECTED', c.ok ? 'ok' : 'bad'), ` ${c.entries} entries checked${c.ok ? '' : `; first bad entry ${c.first_bad_seq}`}`),
+    S.engine_bug || (S.gate && S.gate.held) ? h('div', {class: 'tampered'}, h('p', {class: 'small'}, h('b', {}, S.engine_bug ? 'The decision code is faulty. ' : 'Earlier, the self-check stopped a faulty engine. '),
+      `${S.gate.held} of ${S.gate.checked} decisions were held for review because the independent verifier disagreed with the engine.`)) : '',
+    h('p', {class: 'small'}, `Release gate: every decision is re-computed by the independent verifier before it is released. ${S.gate ? S.gate.checked : 0} checked, ${S.gate ? S.gate.held : 0} held.`),
     h('p', {class: 'small'}, `Self-checks: ${sc.ok} of ${sc.checked} sampled decisions re-computed by the independent verifier and anchored to the chain` + (sc.failed ? `, ${sc.failed} FAILED` : '.')),
+    invariantsBlock(),
     h('p', {class: 'muted small'}, 'Every decision, label, trust change and model update is hash-linked to the one before. Editing any entry breaks every link after it. Nobody, including the operator, can quietly rewrite history.'),
     h('div', {}, h('button', {class: 'danger', disabled: !!t, onclick: async () => { await post('/live/tamper'); poll(); }}, 'Tamper with a recorded decision'), ' ',
       h('button', {disabled: !t, onclick: async () => { await post('/live/restore'); ui.tamperOut = null; poll(); }}, 'Restore it')),
@@ -270,7 +286,7 @@ async function toggleStory() {
 }
 
 async function runStory() {
-  const T = 8, id = 'device_risk';
+  const T = 10, id = 'device_risk';
   await post('/live/start?reset=true&cps=8'); lastHist = 0; hist = []; seen = new Set(); await sleep(800); await poll();
   caption(1, T, 'Everything is healthy. Six outside sources vote on every payment. Meanwhile the system keeps quizzing each source with questions whose answers it already knows. Those are the probes behind the health chart.');
   await waitFor(s => s.counts.cases >= 80, 30000); if (story.abort) return;
@@ -296,6 +312,11 @@ async function runStory() {
   document.querySelector('.tampered')?.scrollIntoView({behavior: 'smooth', block: 'center'});
   await sleep(14000); if (story.abort) return;
 
-  caption(8, T, 'Restored. In under two minutes: a silent failure detected and contained without human help, a re-test before trust returns, and every decision provably unaltered or provably altered.');
-  await post('/live/restore');
+  caption(8, T, 'Restored. One more failure, the nastiest: a bug in the decision code itself. No data is wrong; the engine is. Watch the engine.');
+  await post('/live/restore'); await sleep(3500); if (story.abort) return;
+  await post('/live/bug');
+  caption(9, T, 'The engine now ignores its strongest source. A separate verifier re-computes every decision before release, sees the disagreement, and the system holds the case for a person instead of acting on a wrong answer.');
+  await waitFor(s => s.gate.held >= 5, 30000); if (story.abort) return; await sleep(6000); if (story.abort) return;
+  await post('/live/fixbug');
+  caption(10, T, 'Fixed. In about two and a half minutes: a silent data failure contained without human help, a re-test before trust returned, a forged record exposed, and a software bug stopped before it could act. All on simulated data.');
 }
