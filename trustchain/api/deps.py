@@ -66,7 +66,7 @@ def client_inputs_allowed() -> bool:
     return os.environ.get("ALLOW_CLIENT_INPUTS", "") == "1"
 
 
-_hits: dict[str, deque] = defaultdict(lambda: deque(maxlen=64))
+_hits: dict[str, deque] = defaultdict(deque)     # no maxlen: a cap below the limit would make the limit unreachable
 
 
 def rate_limit(bucket: str, request: Request, limit: int, per_s: float) -> None:
